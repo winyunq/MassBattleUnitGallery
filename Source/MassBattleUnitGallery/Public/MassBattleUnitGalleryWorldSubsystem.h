@@ -1,0 +1,32 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "MassBattleUnitGalleryWorldSubsystem.generated.h"
+
+class AMassBattleUnitGalleryPawn;
+class AMassBattleUnitGalleryStage;
+class UMassBattleUnitGalleryWidget;
+
+UCLASS()
+class MASSBATTLEUNITGALLERY_API UMassBattleUnitGalleryWorldSubsystem : public UWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
+	virtual void Deinitialize() override;
+
+private:
+	bool IsGalleryWorld(const UWorld& World) const;
+	void InitializeGallery();
+
+	UPROPERTY(Transient)
+	TObjectPtr<AMassBattleUnitGalleryStage> Stage;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AMassBattleUnitGalleryPawn> GalleryPawn;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMassBattleUnitGalleryWidget> GalleryWidget;
+};

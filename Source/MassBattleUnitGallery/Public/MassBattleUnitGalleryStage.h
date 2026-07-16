@@ -7,6 +7,7 @@
 #include "MassBattleUnitGalleryStage.generated.h"
 
 class AMassUnitInHere;
+class ASkeletalMeshActor;
 class UMassBattleAgentConfigDataAsset;
 class UMassBattleBPTaskAgentsChaseAttack;
 class UMassBattleUnitGallerySubsystem;
@@ -124,6 +125,12 @@ protected:
 
 private:
 	void InitializeSelection();
+	/**
+	 * Optional command-line QA path that renders the pre-VAT assembled skeletal
+	 * mesh under the gallery's normal lighting and camera without creating Mass
+	 * entities.  This makes source-vs-VAT screenshots directly comparable.
+	 */
+	bool InitializeReferencePreview();
 	void BeginUnitHereRebuild(EMassBattleGalleryAction RequestedAction);
 	void DestroyCurrentMassUnits();
 	/**
@@ -154,6 +161,7 @@ private:
 	void StartBehaviorPreview();
 	void PlayCurrentBehaviorVariant();
 	void AdvanceBehaviorPreview();
+	UMassBattleAgentConfigDataAsset* PreparePrimaryPreviewConfig();
 	void UpdateAttackAnimationSelection();
 	const FAnimData* GetBehaviorAnimData(EMassBattleGalleryBehavior Behavior) const;
 	void UpdateSandbagMotion(float DeltaSeconds);
@@ -186,8 +194,18 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMassBattleAgentConfigDataAsset> GallerySandbagUnit;
 
+	/**
+	 * Runtime-only copy used by the gallery's raw VAT animation player. The copy
+	 * keeps source assets untouched while forcing a deterministic single layer.
+	 */
+	UPROPERTY(Transient)
+	TObjectPtr<UMassBattleAgentConfigDataAsset> PrimaryPreviewConfig;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UMassBattleBPTaskAgentsChaseAttack> AttackTask;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ASkeletalMeshActor> ReferenceSkeletalMeshActor;
 
 	UPROPERTY(VisibleAnywhere, Category = "Gallery Stage")
 	TObjectPtr<USceneComponent> SceneRoot;

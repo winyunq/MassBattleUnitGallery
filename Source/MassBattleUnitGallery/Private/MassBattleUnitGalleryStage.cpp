@@ -1,12 +1,16 @@
 #include "MassBattleUnitGalleryStage.h"
 
+#include "Animation/AnimSequence.h"
+#include "Animation/SkeletalMeshActor.h"
 #include "DataAssets/MassBattleAgentConfigDataAsset.h"
 #include "Components/RectLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/TextureCube.h"
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Engine/GameViewportClient.h"
@@ -15,6 +19,7 @@
 #include "Fragments/Attack.h"
 #include "Fragments/Chase.h"
 #include "Fragments/Health.h"
+#include "Fragments/LOD.h"
 #include "Fragments/Move.h"
 #include "Fragments/Patrol.h"
 #include "Fragments/Reinforce.h"
@@ -50,6 +55,134 @@ DEFINE_LOG_CATEGORY_STATIC(LogMassBattleUnitGallery, Log, All);
 namespace
 {
 	const TCHAR* GallerySessionSection = TEXT("MassBattleUnitGallery.Session");
+
+	namespace GalleryAnimation
+	{
+		void SeedAnimationState(
+			FPerLevelAnimState& State,
+			const uint8 AnimIndex,
+			const uint16 StartFrame,
+			const uint16 EndFrame,
+			const float PlayRate,
+			const bool bLooping,
+			const uint8 Lerp0,
+			const uint8 Lerp1)
+		{
+			State = FPerLevelAnimState();
+			State.Index0 = AnimIndex;
+			State.PlayRate0 = PlayRate;
+			State.CurrentFrame0 = StartFrame;
+			State.StartFrame0 = StartFrame;
+			State.EndFrame0 = EndFrame;
+			State.bLoop0 = bLooping;
+
+			State.Index1 = AnimIndex;
+			State.PlayRate1 = PlayRate;
+			State.CurrentFrame1 = StartFrame;
+			State.StartFrame1 = StartFrame;
+			State.EndFrame1 = EndFrame;
+			State.bLoop1 = bLooping;
+
+			// MassBattleFrame's native montage completion check reads slot 2 even
+			// for a level-1 animation. Keep a synchronized shadow there so the
+			// existing state machine can still return to its previous state.
+			State.Index2 = AnimIndex;
+			State.PlayRate2 = PlayRate;
+			State.CurrentFrame2 = StartFrame;
+			State.StartFrame2 = StartFrame;
+			State.EndFrame2 = EndFrame;
+			State.bLoop2 = bLooping;
+			State.Lerp0 = Lerp0;
+			State.Lerp1 = Lerp1;
+		}
+
+		bool PlayAnimationData(
+			const UObject* WorldContextObject,
+			const FEntityHandle& Entity,
+			const FVector4f& AnimData,
+			const float PlayRate,
+			const bool bLooping)
+		{
+			if (!FMath::IsFinite(AnimData.X)
+				|| !FMath::IsFinite(AnimData.Z)
+				|| !FMath::IsFinite(AnimData.W)
+				|| AnimData.X < 0.0f
+				|| AnimData.X >= AnimationHelpers::INVALID_ANIM_INDEX
+				|| AnimData.Z < 0.0f
+				|| AnimData.W < AnimData.Z)
+			{
+				return false;
+			}
+
+			UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(WorldContextObject);
+			FAnimating* Animating = MassAPI ? MassAPI->GetFragmentPtr<FAnimating>(Entity) : nullptr;
+			if (!Animating || Animating->PreviousAnimState == EAnimState::Dirty)
+			{
+				return false;
+			}
+
+			const uint8 AnimIndex = static_cast<uint8>(FMath::RoundToInt(AnimData.X));
+			const uint16 StartFrame = static_cast<uint16>(FMath::Clamp(
+				FMath::RoundToInt(AnimData.Z), 0, static_cast<int32>(MAX_uint16)));
+			const uint16 EndFrame = static_cast<uint16>(FMath::Clamp(
+				FMath::RoundToInt(AnimData.W), static_cast<int32>(StartFrame), static_cast<int32>(MAX_uint16)));
+			const float SafePlayRate = FMath::Max(KINDA_SMALL_NUMBER, PlayRate);
+
+			EAnimState ReturnState = Animating->AnimState;
+			if (ReturnState == EAnimState::Montage)
+			{
+				ReturnState = Animating->PreviousAnimState;
+			}
+			if (ReturnState == EAnimState::Dirty || ReturnState == EAnimState::Montage)
+			{
+				ReturnState = EAnimState::Idle;
+			}
+
+			// Level 1 renders slot 0, level 2 renders slot 1, and level 3 renders
+			// slot 2. Seed all three representations so a pending LOD refresh cannot
+			// expose a stale animation before the preview config selects level 1.
+			SeedAnimationState(
+				Animating->Level1State,
+				AnimIndex,
+				StartFrame,
+				EndFrame,
+				SafePlayRate,
+				bLooping,
+				0,
+				0);
+			SeedAnimationState(
+				Animating->Level2State,
+				AnimIndex,
+				StartFrame,
+				EndFrame,
+				SafePlayRate,
+				bLooping,
+				MAX_uint8,
+				0);
+			SeedAnimationState(
+				Animating->Level3State,
+				AnimIndex,
+				StartFrame,
+				EndFrame,
+				SafePlayRate,
+				bLooping,
+				0,
+				MAX_uint8);
+
+			Animating->CurrentAnimBlendLevel = 1;
+			Animating->AnimBlendResult = Animating->Level1State;
+			Animating->SelectedMontageAnimIndex = AnimationHelpers::INVALID_ANIM_INDEX;
+			Animating->MontagePlayRate = SafePlayRate;
+			Animating->bMontageLooping = bLooping;
+			Animating->PreviousAnimState = ReturnState;
+			Animating->AnimState = EAnimState::Montage;
+			// The gallery initialized every renderer layer above. Asking the native
+			// renderer to initialize Montage would resolve OtherAnimData and replace
+			// the raw record, so only its existing advance/completion path is used.
+			Animating->bUpdateAnimState = false;
+			return true;
+		}
+	}
 
 	FText UnitName(const UMassBattleAgentConfigDataAsset* Unit)
 	{
@@ -210,6 +343,10 @@ void AMassBattleUnitGalleryStage::BeginPlay()
 		nullptr,
 		ETeleportType::TeleportPhysics);
 	ApplyStageMaterials();
+	if (InitializeReferencePreview())
+	{
+		return;
+	}
 	CatalogSubsystem = GetGameInstance() ? GetGameInstance()->GetSubsystem<UMassBattleUnitGallerySubsystem>() : nullptr;
 	InitializeSelection();
 }
@@ -218,12 +355,21 @@ void AMassBattleUnitGalleryStage::EndPlay(const EEndPlayReason::Type EndPlayReas
 {
 	SaveSessionState();
 	DestroyCurrentMassUnits();
+	if (ReferenceSkeletalMeshActor)
+	{
+		ReferenceSkeletalMeshActor->Destroy();
+		ReferenceSkeletalMeshActor = nullptr;
+	}
 	Super::EndPlay(EndPlayReason);
 }
 
 void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (ReferenceSkeletalMeshActor)
+	{
+		return;
+	}
 	if (bWaitingForCatalog && CatalogSubsystem && CatalogSubsystem->IsCatalogReady())
 	{
 		InitializeSelection();
@@ -317,6 +463,80 @@ void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 			}
 		}
 	}
+}
+
+bool AMassBattleUnitGalleryStage::InitializeReferencePreview()
+{
+	FString SkeletalMeshPath;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("MassBattleGalleryReferenceSkeletalMesh="), SkeletalMeshPath))
+	{
+		return false;
+	}
+
+	SkeletalMeshPath.TrimQuotesInline();
+	USkeletalMesh* SkeletalMesh = LoadObject<USkeletalMesh>(nullptr, *SkeletalMeshPath);
+	if (!SkeletalMesh)
+	{
+		SetStatus(FText::Format(
+			NSLOCTEXT("MassBattleUnitGallery", "ReferenceMeshMissing", "无法加载参考 SkeletalMesh：{0}"),
+			FText::FromString(SkeletalMeshPath)));
+		TryScheduleCommandLineScreenshot();
+		return true;
+	}
+
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.Name = MakeUniqueObjectName(GetWorld(), ASkeletalMeshActor::StaticClass(), TEXT("MassBattleGallerySourceReference"));
+	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	PrimarySpawnLocation = GetDisplaySurfaceOrigin();
+	ReferenceSkeletalMeshActor = GetWorld()->SpawnActor<ASkeletalMeshActor>(
+		ASkeletalMeshActor::StaticClass(),
+		PrimarySpawnLocation,
+		FRotator::ZeroRotator,
+		SpawnParameters);
+	USkeletalMeshComponent* SkeletalComponent = ReferenceSkeletalMeshActor
+		? ReferenceSkeletalMeshActor->GetSkeletalMeshComponent()
+		: nullptr;
+	if (!SkeletalComponent)
+	{
+		SetStatus(NSLOCTEXT("MassBattleUnitGallery", "ReferenceActorFailed", "无法创建参考 SkeletalMeshActor。"));
+		TryScheduleCommandLineScreenshot();
+		return true;
+	}
+
+	SkeletalComponent->SetSkeletalMeshAsset(SkeletalMesh);
+	SkeletalComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SkeletalComponent->SetGenerateOverlapEvents(false);
+	SkeletalComponent->SetCastShadow(true);
+
+	FString AnimationPath;
+	UAnimSequence* Animation = nullptr;
+	if (FParse::Value(FCommandLine::Get(), TEXT("MassBattleGalleryReferenceAnimation="), AnimationPath))
+	{
+		AnimationPath.TrimQuotesInline();
+		Animation = LoadObject<UAnimSequence>(nullptr, *AnimationPath);
+	}
+	float ReferenceTime = 0.0f;
+	FParse::Value(FCommandLine::Get(), TEXT("MassBattleGalleryReferenceTime="), ReferenceTime);
+	if (Animation)
+	{
+		SkeletalComponent->PlayAnimation(Animation, true);
+		SkeletalComponent->SetPosition(FMath::Clamp(ReferenceTime, 0.0f, Animation->GetPlayLength()), false);
+		SkeletalComponent->SetPlayRate(
+			FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryReferencePlay")) ? 1.0f : 0.0f);
+		SkeletalComponent->TickAnimation(0.0f, false);
+		SkeletalComponent->RefreshBoneTransforms();
+		SkeletalComponent->UpdateBounds();
+	}
+
+	SetStatus(FText::Format(
+		NSLOCTEXT("MassBattleUnitGallery", "ReferenceReady", "源 SkeletalMesh 参考：{0} · 动画 {1} · 时间 {2}s"),
+		FText::FromString(SkeletalMesh->GetName()),
+		FText::FromString(Animation ? Animation->GetName() : TEXT("RefPose")),
+		FText::AsNumber(ReferenceTime)));
+	UpdateCameraFraming();
+	TryScheduleCommandLineScreenshot();
+	OnStageChanged.Broadcast();
+	return true;
 }
 
 void AMassBattleUnitGalleryStage::InitializeSelection()
@@ -698,8 +918,17 @@ void AMassBattleUnitGalleryStage::BeginUnitHereRebuild(const EMassBattleGalleryA
 		ActiveTargetTeam = (ActivePrimaryTeam + 1) % 10;
 	}
 
+	UMassBattleAgentConfigDataAsset* PrimarySpawnConfig = PrimaryUnit;
+	if (bBehaviorPreviewActive && CurrentBehavior != EMassBattleGalleryBehavior::Attack)
+	{
+		if (UMassBattleAgentConfigDataAsset* PreviewConfig = PreparePrimaryPreviewConfig())
+		{
+			PrimarySpawnConfig = PreviewConfig;
+		}
+	}
+
 	const bool bPrimaryCreated = SubmitUnitHere(
-		PrimaryUnit,
+		PrimarySpawnConfig,
 		ActivePrimaryTeam,
 		0.0f,
 		PrimarySpawnLocation,
@@ -725,6 +954,50 @@ void AMassBattleUnitGalleryStage::BeginUnitHereRebuild(const EMassBattleGalleryA
 		UnitName(PrimaryUnit), UnitName(SecondaryUnit)));
 	UpdateCameraFraming();
 	OnStageChanged.Broadcast();
+}
+
+UMassBattleAgentConfigDataAsset* AMassBattleUnitGalleryStage::PreparePrimaryPreviewConfig()
+{
+	if (!PrimaryUnit)
+	{
+		return nullptr;
+	}
+
+	if (!PrimaryPreviewConfig || PrimaryPreviewConfig->GetClass() != PrimaryUnit->GetClass())
+	{
+		PrimaryPreviewConfig = NewObject<UMassBattleAgentConfigDataAsset>(
+			this,
+			PrimaryUnit->GetClass(),
+			MakeUniqueObjectName(this, PrimaryUnit->GetClass(), TEXT("MassBattleGalleryPreviewConfig")),
+			RF_Transient);
+	}
+	if (!PrimaryPreviewConfig)
+	{
+		return nullptr;
+	}
+
+	UEngine::FCopyPropertiesForUnrelatedObjectsParams CopyParams;
+	CopyParams.bDoDelta = false;
+	CopyParams.bCopyDeprecatedProperties = true;
+	CopyParams.bNotifyObjectReplacement = false;
+	UEngine::CopyPropertiesForUnrelatedObjects(PrimaryUnit, PrimaryPreviewConfig, CopyParams);
+
+	// Raw gallery previews intentionally display one authored VAT record without
+	// locomotion/montage blending. This is a transient copy, so the selected
+	// AgentConfig and every ordinary MassBattleFrame spawn retain their LOD setup.
+	FLODsData& PreviewLODs = PrimaryPreviewConfig->LODShared.RenderLOD;
+	FLODData* LODEntries[] = {
+		&PreviewLODs.Data0,
+		&PreviewLODs.Data1,
+		&PreviewLODs.Data2,
+		&PreviewLODs.Data3,
+		&PreviewLODs.Data4
+	};
+	for (FLODData* LODEntry : LODEntries)
+	{
+		LODEntry->AnimBlendLevel = 1;
+	}
+	return PrimaryPreviewConfig;
 }
 
 void AMassBattleUnitGalleryStage::DestroyCurrentMassUnits()
@@ -1364,11 +1637,14 @@ void AMassBattleUnitGalleryStage::PlayCurrentBehaviorVariant()
 		return;
 	}
 
-	// Every preview is a non-looping MassBattleFrame montage. The renderer owns
-	// the end condition and returns AnimState from Montage only after its final
-	// frame. AdvanceBehaviorPreview observes that transition and then replays or
-	// chooses the next authored variant; no guessed duration or timer is involved.
-	UMassBattleFuncLib::PlayAnimationData(this, PrimaryEntity, AnimData, 1.0f, false);
+	// The raw-record player belongs to this gallery plugin. MassBattleFrame still
+	// owns frame advancement and the Montage end transition, but its public API and
+	// runtime fragments remain unchanged.
+	if (!GalleryAnimation::PlayAnimationData(this, PrimaryEntity, AnimData, 1.0f, false))
+	{
+		bPendingBehaviorStart = true;
+		return;
+	}
 	bAwaitingBehaviorCompletion = true;
 
 	const int32 VariantOrdinal = FMath::Max(0, CurrentBehaviorSlots.IndexOfByKey(CurrentBehaviorSlot)) + 1;
@@ -1630,6 +1906,14 @@ bool AMassBattleUnitGalleryStage::IsEntityAlive(const FEntityHandle& Entity) con
 
 FVector AMassBattleUnitGalleryStage::GetStageFocusLocation() const
 {
+	if (ReferenceSkeletalMeshActor)
+	{
+		const FBox Bounds = ReferenceSkeletalMeshActor->GetComponentsBoundingBox(true);
+		if (Bounds.IsValid)
+		{
+			return Bounds.GetCenter();
+		}
+	}
 	const FVector Midpoint = ViewMode == EMassBattleGalleryViewMode::Gallery
 		? PrimarySpawnLocation
 		: (SecondaryUnit
@@ -1640,6 +1924,14 @@ FVector AMassBattleUnitGalleryStage::GetStageFocusLocation() const
 
 float AMassBattleUnitGalleryStage::GetStageFramingRadius() const
 {
+	if (ReferenceSkeletalMeshActor)
+	{
+		const FBox Bounds = ReferenceSkeletalMeshActor->GetComponentsBoundingBox(true);
+		if (Bounds.IsValid)
+		{
+			return FMath::Max(180.0f, Bounds.GetExtent().Size() * 1.35f);
+		}
+	}
 	const float PrimarySize = PrimaryUnit
 		? (PrimaryUnit->Collider.Radius + PrimaryUnit->Collider.Height * 0.5f) * PrimaryUnit->Scaling.Scale
 		: 100.0f;

@@ -165,6 +165,9 @@ void AMassBattleUnitGalleryPawn::LoadViewState()
 	GConfig->GetFloat(GalleryViewSection, TEXT("OrbitPitch"), OrbitPitch, GGameUserSettingsIni);
 	GConfig->GetFloat(GalleryViewSection, TEXT("OrbitYaw"), OrbitYaw, GGameUserSettingsIni);
 	GConfig->GetFloat(GalleryViewSection, TEXT("ZoomScale"), ZoomScale, GGameUserSettingsIni);
+	// Deterministic command-line framing is useful for automated unit/VAT QA and
+	// deliberately overrides only the transient view used by this process.
+	FParse::Value(FCommandLine::Get(), TEXT("MassBattleGalleryZoom="), ZoomScale);
 	OrbitYaw = FMath::UnwindDegrees(OrbitYaw);
 	OrbitPitch = FMath::Clamp(OrbitPitch, -82.0f, -5.0f);
 	ZoomScale = FMath::Clamp(ZoomScale, 0.18f, 5.0f);

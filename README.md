@@ -9,10 +9,10 @@
 3. `AMassUnitInHere` 按 LandmarkSystem 的既有契约调用 MassBattleFrame，随后自行销毁。
 4. Gallery 只定位这两个 Mass Entity，并把行为请求交给 MassBattleFrame：
    - 攻击：`UMassBattleBPTaskAgentsChaseAttack`
-   - Idle、Move、Appear、Hit、Death 等行为预览：`UMassBattleFuncLib::PlayAnimationData`
+   - Idle、Move、Fall、Appear、Hit、Death、Other 等单动画预览：由 `MassBattleUnitGallery` 的私有 raw-AnimData 播放器驱动现有 `FAnimating`，不要求 MassBattleFrame 新增 API
 5. 切换单位或重置时，Gallery 销毁上一对测试实体，再重新提交两个 UnitHere 入口。
 
-Gallery 不直接调用 `SpawnAgentsByConfig*`，也不复制 MassBattleFrame 的攻击、移动、投射物、伤害、特效或声音逻辑。
+Gallery 不直接调用 `SpawnAgentsByConfig*`，也不复制 MassBattleFrame 的攻击、移动、投射物、伤害、特效或声音逻辑。非攻击动画使用运行时瞬态 `AgentConfig` 副本固定单层 VAT 预览，源资产及普通 MassBattleFrame 实体的 LOD 配置均不会被修改。
 
 ## 使用
 
@@ -26,7 +26,7 @@ Gallery 不直接调用 `SpawnAgentsByConfig*`，也不复制 MassBattleFrame �
 - 目录会自动扫描项目及 MassBattle 插件中的全部 `AgentConfig`。目录下拉框只显示资源路径的末级文件夹名；单位行优先显示资产中可用的 `Name`、`DisplayName` 或 `UnitName`，不存在这些字段时就显示 `.uasset` 的准确文件名，不再附加射程或能力标签。完整资源路径、`ATK`、`MOVE`、`UNIT`、射程和移速仍可用于文本检索；MassBattleFrame 没有“视野”图鉴字段。
 - 右侧直接枚举 `AnimShared.AnimData` 的全部固定行为组：Idle、Move、Fall、Appear、Attack、Hit、Death、Other。
 - 每组会把有效的 `Anim0`–`Anim4` 分别显示为“行为 1/2/…”，并支持重复单个、顺序循环全部变体、随机循环全部变体。
-- 所有动画均以非循环 Montage 提交给 MassBattleFrame；图鉴只在 `FAnimating::AnimState` 离开 `Montage`（即最后一帧播放完成）后重播或选择下一变体，不读取时长，也不使用计时器猜测结束。
+- 非攻击动画由 Gallery 把选中的 `(AnimIndex, PlayLength, StartFrame, EndFrame)` 写入瞬态展示实体的现有动画层，并复用 MassBattleFrame 原生的逐帧推进与 `Montage` 结束状态；图鉴只在 `FAnimating::AnimState` 离开 `Montage` 后重播或选择下一变体，不读取时长，也不使用计时器猜测结束。
 - 所有行为状态都会持续循环；切换状态后立即循环新状态。Attack 与其他状态位于同一行为列表中，但只有展示单位处于 Attack 时才会获得攻击沙袋的任务，并进入自身的 Niagara、弹丸、声音和伤害链路。选择 Hit 时只在展示单位上循环 Hit 动画，不会让沙袋反击。
 - 鼠标移动直接改变环绕镜头的球坐标方位角/俯仰角（无需按右键）；滚轮缩放，方向键微调，Home 复位。展示单位和舞台始终固定，不再通过旋转或移动 Mass 实体制造等效视角，因此不会从台面掉落。
 - 玩家上次选择的单位、行为、动画槽、播放模式以及镜头方位角/俯仰/缩放会写入 `GameUserSettings`，下次进入后自动恢复。
@@ -51,4 +51,14 @@ Gallery 不直接调用 `SpawnAgentsByConfig*`，也不复制 MassBattleFrame �
 
 `-MassBattleGalleryCentered -MassBattleGalleryBehavior=Death -MassBattleGalleryBehaviorSlot=0 -MassBattleGalleryPlayback=Sequential`
 
+Automated screenshots can hide the gallery UMG with
+`-MassBattleGalleryHideUI`. To compare a generated VAT unit against its
+pre-VAT assembled source under the same stage lighting and camera, use
+`-MassBattleGalleryReferenceSkeletalMesh=<object path>` together with optional
+`-MassBattleGalleryReferenceAnimation=<object path>` and
+`-MassBattleGalleryReferenceTime=<seconds>`. Reference animation playback is
+paused at the requested time unless `-MassBattleGalleryReferencePlay` is set.
+
 播放模式支持 `Repeat`、`Sequential`、`Random`；这些参数只用于自动验证，不改变正常交互流程。
+
+自动截图需要无遮挡检查模型、材质与脚底接地时，可附加 `-MassBattleGalleryHideUI`。该参数只是不把 UMG 添加到视口；图鉴舞台、Mass 实体和行为循环仍照常运行。

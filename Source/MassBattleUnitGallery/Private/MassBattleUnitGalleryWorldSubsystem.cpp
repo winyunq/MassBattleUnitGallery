@@ -120,6 +120,11 @@ void UMassBattleUnitGalleryWorldSubsystem::InitializeGallery()
 	if (GalleryWidget)
 	{
 		GalleryWidget->SetStage(Stage);
-		GalleryWidget->AddToViewport(1000);
+		// Automated visual QA can capture an unobstructed unit/reference image.
+		// The stage and MassBattleFrame behavior loop remain active without UMG.
+		if (!FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryHideUI")))
+		{
+			GalleryWidget->AddToViewport(1000);
+		}
 	}
 }

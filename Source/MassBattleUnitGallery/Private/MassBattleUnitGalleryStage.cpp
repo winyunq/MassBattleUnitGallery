@@ -1059,11 +1059,14 @@ void AMassBattleUnitGalleryStage::AnchorPrimaryEntityAtWorldOrigin()
 	// invisible target without translating the showcased entity.
 	if (FMoving* Moving = MassAPI->GetFragmentPtr<FMoving>(PrimaryEntity))
 	{
-		Moving->CurrentVelocity = FVector3f::ZeroVector;
-		Moving->DesiredVelocity = FVector3f::ZeroVector;
-		Moving->PendingInputVector = FVector3f::ZeroVector;
-		Moving->LastInputVector = FVector3f::ZeroVector;
-		Moving->CurrentAngularVelocity = 0.0f;
+		Moving->CurrentVelocity.X = 0.0f;
+		Moving->CurrentVelocity.Y = 0.0f;
+		Moving->DesiredVelocity.X = 0.0f;
+		Moving->DesiredVelocity.Y = 0.0f;
+		Moving->PendingInputVector.X = 0.0f;
+		Moving->PendingInputVector.Y = 0.0f;
+		Moving->LastInputVector.X = 0.0f;
+		Moving->LastInputVector.Y = 0.0f;
 		Moving->Goal.X = 0.0f;
 		Moving->Goal.Y = 0.0f;
 		Moving->bMovingToGoal = false;

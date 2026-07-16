@@ -116,7 +116,12 @@ namespace
 AMassBattleUnitGalleryStage::AMassBattleUnitGalleryStage()
 {
 	PrimaryActorTick.bCanEverTick = true;
-	PrimaryActorTick.TickInterval = 0.05f;
+	// The exhibit anchor is a hard per-frame invariant. Run after normal Mass
+	// simulation so no movement/behavior processor can leave the displayed entity
+	// away from the world origin at the end of a frame.
+	PrimaryActorTick.TickInterval = 0.0f;
+	PrimaryActorTick.TickGroup = TG_PostUpdateWork;
+	PrimaryActorTick.EndTickGroup = TG_PostUpdateWork;
 	// The platform is the entire visible world. Its deck is the only queryable
 	// WorldStatic surface required by MassBattleFrame's ground probes.
 	SetActorEnableCollision(true);
@@ -195,6 +200,15 @@ AMassBattleUnitGalleryStage::AMassBattleUnitGalleryStage()
 void AMassBattleUnitGalleryStage::BeginPlay()
 {
 	Super::BeginPlay();
+	// The gallery map may contain an authored Stage actor. Normalize its transform
+	// as well as dynamically spawned stages so the platform, UnitHere actor and
+	// displayed Mass Entity all share the same world-space origin contract.
+	SetActorLocationAndRotation(
+		FVector(0.0f, 0.0f, GetActorLocation().Z),
+		FRotator::ZeroRotator,
+		false,
+		nullptr,
+		ETeleportType::TeleportPhysics);
 	ApplyStageMaterials();
 	CatalogSubsystem = GetGameInstance() ? GetGameInstance()->GetSubsystem<UMassBattleUnitGallerySubsystem>() : nullptr;
 	InitializeSelection();
@@ -259,6 +273,8 @@ void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 		AdvanceBehaviorPreview();
 	}
 
+	AnchorPrimaryEntityAtWorldOrigin();
+
 	StatusAccumulator += DeltaSeconds;
 	if (StatusAccumulator >= 0.25f)
 	{
@@ -279,18 +295,25 @@ void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 				: nullptr;
 			if (PrimaryLocation)
 			{
-				if (!bHasFixedStageReferenceLocation)
-				{
-					FixedStageReferenceLocation = PrimaryLocation->Location;
-					bHasFixedStageReferenceLocation = true;
-				}
+				const float WorldXYError = FVector2D(
+					PrimaryLocation->Location.X,
+					PrimaryLocation->Location.Y).Size();
+				const float HistoryXYError = FMath::Max(
+					FVector2D(PrimaryLocation->PreLocation.X, PrimaryLocation->PreLocation.Y).Size(),
+					FVector2D(PrimaryLocation->InitialLocation.X, PrimaryLocation->InitialLocation.Y).Size());
 				UE_LOG(LogMassBattleUnitGallery, Display,
-					TEXT("Fixed-stage invariant: StageYaw=%.3f DeckYaw=%.3f StableDrift=%.3f uu PrimaryZ=%.3f GroundOffset=%.3f"),
-					GetActorRotation().Yaw,
-					StageDeck ? StageDeck->GetRelativeRotation().Yaw : 0.0f,
-					FVector::Distance(PrimaryLocation->Location, FixedStageReferenceLocation),
+					TEXT("World-origin invariant: Stage=(%.3f,%.3f) Primary=(%.3f,%.3f,%.3f) Pre=(%.3f,%.3f) Initial=(%.3f,%.3f) WorldXYError=%.6f HistoryXYError=%.6f"),
+					GetActorLocation().X,
+					GetActorLocation().Y,
+					PrimaryLocation->Location.X,
+					PrimaryLocation->Location.Y,
 					PrimaryLocation->Location.Z,
-					PrimaryLocation->Location.Z - PrimarySpawnLocation.Z);
+					PrimaryLocation->PreLocation.X,
+					PrimaryLocation->PreLocation.Y,
+					PrimaryLocation->InitialLocation.X,
+					PrimaryLocation->InitialLocation.Y,
+					WorldXYError,
+					HistoryXYError);
 			}
 		}
 	}
@@ -614,7 +637,6 @@ void AMassBattleUnitGalleryStage::BeginUnitHereRebuild(const EMassBattleGalleryA
 	bPendingBehaviorStart = false;
 	bAwaitingBehaviorCompletion = false;
 	bAttackVariantPrimed = false;
-	bHasFixedStageReferenceLocation = false;
 	// Start the Gerono figure-eight at its range-most point: the target is first
 	// materialized at the authored Attack.Range anchor and moves continuously
 	// from there without an initial teleport.
@@ -848,6 +870,7 @@ void AMassBattleUnitGalleryStage::FinishUnitHereRebuild()
 {
 	bWaitingForUnitHere = false;
 	CurrentAction = PendingAction;
+	AnchorPrimaryEntityAtWorldOrigin();
 	ApplyPassiveSandbagPolicy();
 	if (FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics")))
 	{
@@ -991,9 +1014,65 @@ void AMassBattleUnitGalleryStage::ApplyPassiveSandbagPolicy()
 	}
 }
 
+void AMassBattleUnitGalleryStage::AnchorPrimaryEntityAtWorldOrigin()
+{
+	if (ViewMode != EMassBattleGalleryViewMode::Gallery)
+	{
+		return;
+	}
+
+	UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this);
+	if (!MassAPI || !MassAPI->IsValid(PrimaryEntity))
+	{
+		return;
+	}
+
+	if (FLocating* Locating = MassAPI->GetFragmentPtr<FLocating>(PrimaryEntity))
+	{
+		const FVector PreviousLocation = Locating->Location;
+		// The gallery owns only the horizontal showcase anchor. MassBattleFrame
+		// still owns Z (ground offset, collider centre, flying height, and so on).
+		// Keeping all three location histories on world XY zero also prevents a
+		// movement/animation transition from restoring the randomized spawn point.
+		Locating->Location.X = 0.0f;
+		Locating->Location.Y = 0.0f;
+		Locating->PreLocation.X = 0.0f;
+		Locating->PreLocation.Y = 0.0f;
+		Locating->InitialLocation.X = 0.0f;
+		Locating->InitialLocation.Y = 0.0f;
+
+		if (FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics"))
+			&& (!FMath::IsNearlyZero(PreviousLocation.X, UE_KINDA_SMALL_NUMBER)
+				|| !FMath::IsNearlyZero(PreviousLocation.Y, UE_KINDA_SMALL_NUMBER)))
+		{
+			UE_LOG(LogMassBattleUnitGallery, Display,
+				TEXT("Corrected displayed Mass Entity to world XY origin: From=(%.6f,%.6f,%.6f) To=(0.000000,0.000000,%.6f)"),
+				PreviousLocation.X,
+				PreviousLocation.Y,
+				PreviousLocation.Z,
+				Locating->Location.Z);
+		}
+	}
+
+	// Do not let an accumulated movement intent re-apply displacement next frame.
+	// Attack remains a native ChaseAttack task; at authored range it can attack the
+	// invisible target without translating the showcased entity.
+	if (FMoving* Moving = MassAPI->GetFragmentPtr<FMoving>(PrimaryEntity))
+	{
+		Moving->CurrentVelocity = FVector3f::ZeroVector;
+		Moving->DesiredVelocity = FVector3f::ZeroVector;
+		Moving->PendingInputVector = FVector3f::ZeroVector;
+		Moving->LastInputVector = FVector3f::ZeroVector;
+		Moving->CurrentAngularVelocity = 0.0f;
+		Moving->Goal.X = 0.0f;
+		Moving->Goal.Y = 0.0f;
+		Moving->bMovingToGoal = false;
+	}
+}
+
 FVector AMassBattleUnitGalleryStage::GetDisplaySurfaceOrigin() const
 {
-	return GetActorLocation() + FVector(0.0f, 0.0f, DisplaySurfaceHeight);
+	return FVector(0.0f, 0.0f, GetActorLocation().Z + DisplaySurfaceHeight);
 }
 
 void AMassBattleUnitGalleryStage::ApplyStageMaterials()

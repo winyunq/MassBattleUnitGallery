@@ -145,6 +145,8 @@ private:
 	void FinishUnitHereRebuild();
 	/** Keeps the target as a damage-reactive MassBattleFrame unit with no autonomous intent. */
 	void ApplyPassiveSandbagPolicy();
+	/** Pins the centered gallery's displayed Mass Entity to world X=0, Y=0. */
+	void AnchorPrimaryEntityAtWorldOrigin();
 	void ExecuteCurrentAction();
 	void StartCombatAttack();
 	void StartMoveLoop();
@@ -206,7 +208,6 @@ private:
 	FEntityHandle PrimaryEntity;
 	FEntityHandle SecondaryEntity;
 	FVector PrimarySpawnLocation = FVector::ZeroVector;
-	FVector FixedStageReferenceLocation = FVector::ZeroVector;
 	FVector SecondarySpawnLocation = FVector::ZeroVector;
 	FVector SecondaryAnchorLocation = FVector::ZeroVector;
 
@@ -227,7 +228,6 @@ private:
 	bool bPendingBehaviorStart = false;
 	bool bAwaitingBehaviorCompletion = false;
 	bool bAttackVariantPrimed = false;
-	bool bHasFixedStageReferenceLocation = false;
 	EMassBattleGalleryViewMode ViewMode = EMassBattleGalleryViewMode::Gallery;
 	EMassBattleGalleryBehavior CurrentBehavior = EMassBattleGalleryBehavior::Idle;
 	EMassBattleGalleryPlaybackMode CurrentPlaybackMode = EMassBattleGalleryPlaybackMode::RepeatOne;

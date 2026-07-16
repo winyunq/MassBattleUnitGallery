@@ -19,6 +19,7 @@
 #include "DataAssets/MassBattleAgentConfigDataAsset.h"
 #include "MassBattleUnitGalleryStage.h"
 #include "MassBattleUnitGallerySubsystem.h"
+#include "UObject/UnrealType.h"
 
 namespace
 {
@@ -27,6 +28,12 @@ namespace
 	const FLinearColor TextColor(0.90f, 0.94f, 0.96f, 1.0f);
 	const FLinearColor MutedTextColor(0.55f, 0.64f, 0.69f, 1.0f);
 	constexpr int32 GalleryFontSize = 64;
+	// Interactive geometry intentionally uses powers of two. These are large
+	// enough to remain easy to hit after project DPI scaling.
+	constexpr float GalleryControlPadding = 16.0f;
+	constexpr float GalleryRowSpacing = 8.0f;
+	constexpr float GalleryScrollbarThickness = 32.0f;
+	constexpr float GalleryScrollbarPadding = 8.0f;
 
 	FString AllDirectoriesOption()
 	{
@@ -89,6 +96,34 @@ namespace
 		Font.Size = GalleryFontSize;
 		TextBlock->SetFont(Font);
 	}
+
+	void ConfigureGalleryScrollBox(UScrollBox* ScrollBox)
+	{
+		if (!ScrollBox)
+		{
+			return;
+		}
+
+		// ScrollbarThickness controls the actual Slate hit geometry. Do not replace
+		// the complete FScrollBoxStyle at runtime: Blueprint-authored brush resources
+		// belong to the UMG asset and must retain their serialized ownership.
+		ScrollBox->SetScrollbarThickness(FVector2D(
+			GalleryScrollbarThickness,
+			GalleryScrollbarThickness));
+		ScrollBox->SetScrollbarPadding(FMargin(GalleryScrollbarPadding));
+		ScrollBox->SetAlwaysShowScrollbarTrack(true);
+	}
+
+	void ConfigureGalleryButton(UButton* Button)
+	{
+		if (Button)
+		{
+			if (UButtonSlot* ContentSlot = Cast<UButtonSlot>(Button->GetContentSlot()))
+			{
+				ContentSlot->SetPadding(FMargin(GalleryControlPadding));
+			}
+		}
+	}
 }
 
 void UMassBattleGalleryUnitButton::InitializeForCatalogIndex(const int32 InCatalogIndex)
@@ -138,6 +173,44 @@ TSharedRef<SWidget> UMassBattleUnitGalleryWidget::RebuildWidget()
 	{
 		BuildInterface();
 	}
+	// Apply presentation values before Super builds the Slate hierarchy. Several
+	// Slate text widgets retain pointers into their owning style; replacing a
+	// complete style after construction can invalidate those pointers.
+	WidgetTree->ForEachWidget([](UWidget* Widget)
+	{
+		if (UTextBlock* TextBlock = Cast<UTextBlock>(Widget))
+		{
+			SetTextSize(TextBlock, GalleryFontSize);
+		}
+	});
+	// UComboBoxString exposes its font only as construction-time state. Apply the
+	// numeric size before Super builds its Slate widget, while preserving UMG's
+	// authored font resource.
+	if (UComboBoxString* ComboBox = Cast<UComboBoxString>(WidgetTree->FindWidget(TEXT("UnitDirectoryFilter"))))
+	{
+		ComboBox->SetContentPadding(FMargin(GalleryControlPadding));
+		if (const FStructProperty* FontProperty = FindFProperty<FStructProperty>(ComboBox->GetClass(), TEXT("Font")))
+		{
+			if (FSlateFontInfo* DirectoryFont = FontProperty->ContainerPtrToValuePtr<FSlateFontInfo>(ComboBox))
+			{
+				DirectoryFont->Size = GalleryFontSize;
+			}
+		}
+	}
+	if (UEditableTextBox* EditableText = Cast<UEditableTextBox>(WidgetTree->FindWidget(TEXT("UnitSearch"))))
+	{
+		FEditableTextBoxStyle SearchStyle = EditableText->GetWidgetStyle();
+		FSlateFontInfo SearchFont = SearchStyle.TextStyle.Font;
+		SearchFont.Size = GalleryFontSize;
+		SearchStyle.SetFont(SearchFont);
+		SearchStyle.SetPadding(FMargin(GalleryControlPadding));
+		EditableText->SetWidgetStyle(SearchStyle);
+	}
+	ConfigureGalleryScrollBox(Cast<UScrollBox>(WidgetTree->FindWidget(TEXT("UnitList"))));
+	ConfigureGalleryScrollBox(Cast<UScrollBox>(WidgetTree->FindWidget(TEXT("RightScroll"))));
+	ConfigureGalleryButton(Cast<UButton>(WidgetTree->FindWidget(TEXT("CatalogRefreshButton"))));
+	ConfigureGalleryButton(Cast<UButton>(WidgetTree->FindWidget(TEXT("ResetStageButton"))));
+	ConfigureGalleryButton(Cast<UButton>(WidgetTree->FindWidget(TEXT("SwapUnitsButton"))));
 	return Super::RebuildWidget();
 }
 
@@ -351,7 +424,7 @@ void UMassBattleUnitGalleryWidget::BuildInterface()
 	SecondaryModeButton->AddChild(SecondaryLabel);
 
 	DirectoryFilter = WidgetTree->ConstructWidget<UComboBoxString>(UComboBoxString::StaticClass(), TEXT("UnitDirectoryFilter"));
-	DirectoryFilter->SetContentPadding(FMargin(12.0f, 8.0f));
+	DirectoryFilter->SetContentPadding(FMargin(GalleryControlPadding));
 	DirectoryFilter->SetMaxListHeight(620.0f);
 	DirectoryFilter->OnSelectionChanged.AddDynamic(this, &UMassBattleUnitGalleryWidget::HandleDirectoryChanged);
 	if (UHorizontalBoxSlot* DirectorySlot = ModeRow->AddChildToHorizontalBox(DirectoryFilter))
@@ -365,7 +438,7 @@ void UMassBattleUnitGalleryWidget::BuildInterface()
 	FSlateFontInfo SearchFont = SearchStyle.TextStyle.Font;
 	SearchFont.Size = GalleryFontSize;
 	SearchStyle.SetFont(SearchFont);
-	SearchStyle.SetPadding(FMargin(12.0f, 8.0f));
+	SearchStyle.SetPadding(FMargin(GalleryControlPadding));
 	SearchBox->SetWidgetStyle(SearchStyle);
 	SearchBox->OnTextChanged.AddDynamic(this, &UMassBattleUnitGalleryWidget::HandleSearchChanged);
 	if (UVerticalBoxSlot* SearchSlot = LeftColumn->AddChildToVerticalBox(SearchBox))
@@ -383,6 +456,7 @@ void UMassBattleUnitGalleryWidget::BuildInterface()
 	UnitScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("UnitList"));
 	UnitScroll->SetAnimateWheelScrolling(true);
 	UnitScroll->SetScrollBarVisibility(ESlateVisibility::Visible);
+	ConfigureGalleryScrollBox(UnitScroll);
 	if (UVerticalBoxSlot* UnitScrollSlot = LeftColumn->AddChildToVerticalBox(UnitScroll))
 	{
 		UnitScrollSlot->SetSize(MakeSize(ESlateSizeRule::Fill));
@@ -407,6 +481,7 @@ void UMassBattleUnitGalleryWidget::BuildInterface()
 
 	UScrollBox* RightScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("RightScroll"));
 	RightScroll->SetAnimateWheelScrolling(true);
+	ConfigureGalleryScrollBox(RightScroll);
 	RightBorder->SetContent(RightScroll);
 	UVerticalBox* RightColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("RightColumn"));
 	RightScroll->AddChild(RightColumn);
@@ -503,11 +578,11 @@ UButton* UMassBattleUnitGalleryWidget::AddActionButton(UVerticalBox* Parent, con
 	Button->AddChild(ButtonText);
 	if (UButtonSlot* ButtonSlot = Cast<UButtonSlot>(ButtonText->Slot))
 	{
-		ButtonSlot->SetPadding(FMargin(10.0f, 7.0f));
+		ButtonSlot->SetPadding(FMargin(GalleryControlPadding));
 	}
 	if (UVerticalBoxSlot* ActionVerticalSlot = Parent->AddChildToVerticalBox(Button))
 	{
-		ActionVerticalSlot->SetPadding(FMargin(0.0f, 3.0f));
+		ActionVerticalSlot->SetPadding(FMargin(0.0f, GalleryRowSpacing));
 	}
 	return Button;
 }
@@ -530,11 +605,11 @@ UMassBattleGalleryBehaviorButton* UMassBattleUnitGalleryWidget::AddBehaviorButto
 	Button->AddChild(ButtonText);
 	if (UButtonSlot* ButtonSlot = Cast<UButtonSlot>(ButtonText->Slot))
 	{
-		ButtonSlot->SetPadding(FMargin(8.0f, 5.0f));
+		ButtonSlot->SetPadding(FMargin(GalleryControlPadding));
 	}
 	if (UVerticalBoxSlot* BehaviorButtonSlot = Parent->AddChildToVerticalBox(Button))
 	{
-		BehaviorButtonSlot->SetPadding(FMargin(0.0f, 1.5f));
+		BehaviorButtonSlot->SetPadding(FMargin(0.0f, GalleryRowSpacing));
 	}
 	return Button;
 }
@@ -644,11 +719,11 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 		Button->AddChild(RowText);
 		if (UButtonSlot* ButtonSlot = Cast<UButtonSlot>(RowText->Slot))
 		{
-			ButtonSlot->SetPadding(FMargin(10.0f, 8.0f));
+			ButtonSlot->SetPadding(FMargin(GalleryControlPadding));
 		}
 		if (UScrollBoxSlot* ScrollSlot = Cast<UScrollBoxSlot>(UnitScroll->AddChild(Button)))
 		{
-			ScrollSlot->SetPadding(FMargin(0.0f, 2.0f));
+			ScrollSlot->SetPadding(FMargin(0.0f, GalleryRowSpacing));
 		}
 		++VisibleCount;
 	}

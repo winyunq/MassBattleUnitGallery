@@ -81,6 +81,7 @@ private:
 	void RefreshDetails();
 	void BindStage();
 	void UnbindStage();
+	void EnsureReturnButton();
 	UTextBlock* AddText(UVerticalBox* Parent, const FText& Text, int32 FontSize, const FLinearColor& Color, bool bWrap = false);
 	UButton* AddActionButton(UVerticalBox* Parent, const FText& Label, FName WidgetName = NAME_None);
 	UMassBattleGalleryBehaviorButton* AddBehaviorButton(UVerticalBox* Parent, const FText& Label, int32 EncodedCommand, bool bSelected = false);
@@ -124,6 +125,9 @@ private:
 
 	UFUNCTION()
 	void SwapUnits();
+
+	UFUNCTION()
+	void ReturnToMainPage();
 
 	UPROPERTY(Transient)
 	TObjectPtr<AMassBattleUnitGalleryStage> Stage;
@@ -172,6 +176,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> SwapButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UButton> ReturnButton;
 
 	FString SearchString;
 	FString DirectoryFilterString;

@@ -13,6 +13,11 @@
 namespace
 {
 	const TCHAR* GalleryViewSection = TEXT("MassBattleUnitGallery.View");
+	constexpr float DefaultZoomScale = 1.0f;
+	constexpr float InteractiveMinZoomScale = 0.18f;
+	constexpr float InteractiveMaxZoomScale = 5.0f;
+	constexpr float RestoredMinZoomScale = 0.5f;
+	constexpr float RestoredMaxZoomScale = 2.0f;
 }
 
 AMassBattleUnitGalleryPawn::AMassBattleUnitGalleryPawn()
@@ -68,11 +73,12 @@ void AMassBattleUnitGalleryPawn::Tick(const float DeltaSeconds)
 void AMassBattleUnitGalleryPawn::FrameStage(const FVector& FocusLocation, const float FramingRadius)
 {
 	TargetFocus = FocusLocation;
-	// 1024 uu is the default *viewing* distance. It is deliberately independent
-	// of MassBattleFrame Attack.Range, which remains gameplay data used for the
-	// dedicated sandbag placement.
-	BaseArmLength = FMath::Clamp(FMath::Max(1024.0f, FramingRadius * 2.4f), 450.0f, 30000.0f);
-	TargetArmLength = FMath::Clamp(BaseArmLength * ZoomScale, 220.0f, 40000.0f);
+	// FramingRadius is presentation data computed from the showcased unit. Keep
+	// it independent of Attack.Range, but do not impose a 1024 uu floor: that
+	// made deliberately small strategic units (for example 32 uu aircraft)
+	// occupy only a few pixels in the gallery.
+	BaseArmLength = FMath::Clamp(FramingRadius * 2.4f, 64.0f, 30000.0f);
+	TargetArmLength = FMath::Clamp(BaseArmLength * ZoomScale, 24.0f, 40000.0f);
 }
 
 void AMassBattleUnitGalleryPawn::SetGalleryStage(AMassBattleUnitGalleryStage* InStage)
@@ -88,15 +94,24 @@ void AMassBattleUnitGalleryPawn::AddOrbitInput(const float YawDelta, const float
 
 void AMassBattleUnitGalleryPawn::AddZoomInput(const float ZoomSteps)
 {
-	ZoomScale = FMath::Clamp(ZoomScale * FMath::Pow(0.82f, ZoomSteps), 0.18f, 5.0f);
-	TargetArmLength = FMath::Clamp(BaseArmLength * ZoomScale, 220.0f, 40000.0f);
+	ZoomScale = FMath::Clamp(
+		ZoomScale * FMath::Pow(0.82f, ZoomSteps),
+		InteractiveMinZoomScale,
+		InteractiveMaxZoomScale);
+	TargetArmLength = FMath::Clamp(BaseArmLength * ZoomScale, 24.0f, 40000.0f);
 }
 
 void AMassBattleUnitGalleryPawn::ResetView()
 {
 	OrbitYaw = -90.0f;
 	OrbitPitch = -25.0f;
-	ZoomScale = 1.0f;
+	ResetZoom();
+	TargetArmLength = BaseArmLength;
+}
+
+void AMassBattleUnitGalleryPawn::ResetZoom()
+{
+	ZoomScale = DefaultZoomScale;
 	TargetArmLength = BaseArmLength;
 }
 
@@ -165,23 +180,39 @@ void AMassBattleUnitGalleryPawn::LoadViewState()
 	GConfig->GetFloat(GalleryViewSection, TEXT("OrbitPitch"), OrbitPitch, GGameUserSettingsIni);
 	GConfig->GetFloat(GalleryViewSection, TEXT("OrbitYaw"), OrbitYaw, GGameUserSettingsIni);
 	GConfig->GetFloat(GalleryViewSection, TEXT("ZoomScale"), ZoomScale, GGameUserSettingsIni);
+	ZoomScale = FMath::IsFinite(ZoomScale)
+		? FMath::Clamp(ZoomScale, RestoredMinZoomScale, RestoredMaxZoomScale)
+		: DefaultZoomScale;
 	// Deterministic command-line framing is useful for automated unit/VAT QA and
 	// deliberately overrides only the transient view used by this process.
-	FParse::Value(FCommandLine::Get(), TEXT("MassBattleGalleryZoom="), ZoomScale);
+	bHasCommandLineViewOverride = FParse::Value(FCommandLine::Get(), TEXT("MassBattleGalleryZoom="), ZoomScale);
+	bHasCommandLineViewOverride = FParse::Value(FCommandLine::Get(), TEXT("MassBattleGalleryYaw="), OrbitYaw)
+		|| bHasCommandLineViewOverride;
+	bHasCommandLineViewOverride = FParse::Value(FCommandLine::Get(), TEXT("MassBattleGalleryPitch="), OrbitPitch)
+		|| bHasCommandLineViewOverride;
+	OrbitYaw = FMath::IsFinite(OrbitYaw) ? OrbitYaw : -90.0f;
+	OrbitPitch = FMath::IsFinite(OrbitPitch) ? OrbitPitch : -25.0f;
+	ZoomScale = FMath::IsFinite(ZoomScale) ? ZoomScale : DefaultZoomScale;
 	OrbitYaw = FMath::UnwindDegrees(OrbitYaw);
 	OrbitPitch = FMath::Clamp(OrbitPitch, -82.0f, -5.0f);
-	ZoomScale = FMath::Clamp(ZoomScale, 0.18f, 5.0f);
-	TargetArmLength = FMath::Clamp(BaseArmLength * ZoomScale, 220.0f, 40000.0f);
+	ZoomScale = FMath::Clamp(ZoomScale, InteractiveMinZoomScale, InteractiveMaxZoomScale);
+	TargetArmLength = FMath::Clamp(BaseArmLength * ZoomScale, 24.0f, 40000.0f);
 }
 
 void AMassBattleUnitGalleryPawn::SaveViewState() const
 {
-	if (!GConfig || FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryNoSave")))
+	if (!GConfig
+		|| bHasCommandLineViewOverride
+		|| FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryNoSave")))
 	{
 		return;
 	}
 	GConfig->SetFloat(GalleryViewSection, TEXT("OrbitPitch"), OrbitPitch, GGameUserSettingsIni);
 	GConfig->SetFloat(GalleryViewSection, TEXT("OrbitYaw"), OrbitYaw, GGameUserSettingsIni);
-	GConfig->SetFloat(GalleryViewSection, TEXT("ZoomScale"), ZoomScale, GGameUserSettingsIni);
+	GConfig->SetFloat(
+		GalleryViewSection,
+		TEXT("ZoomScale"),
+		FMath::Clamp(ZoomScale, RestoredMinZoomScale, RestoredMaxZoomScale),
+		GGameUserSettingsIni);
 	GConfig->Flush(false, GGameUserSettingsIni);
 }

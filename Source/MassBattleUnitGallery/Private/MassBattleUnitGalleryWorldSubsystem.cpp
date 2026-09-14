@@ -36,6 +36,14 @@ void UMassBattleUnitGalleryWorldSubsystem::Deinitialize()
 	{
 		GalleryPawn->Destroy();
 	}
+	for (AActor* Renderer : SpawnedBatchFxRenderers)
+	{
+		if (IsValid(Renderer))
+		{
+			Renderer->Destroy();
+		}
+	}
+	SpawnedBatchFxRenderers.Reset();
 	Stage = nullptr;
 	GalleryPawn = nullptr;
 	Super::Deinitialize();
@@ -87,6 +95,7 @@ void UMassBattleUnitGalleryWorldSubsystem::InitializeGallery()
 
 	PlayerController->bShowMouseCursor = true;
 	PlayerController->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
+	InitializeBatchFxRenderers(*World);
 
 	for (TActorIterator<AMassBattleUnitGalleryStage> It(World); It; ++It)
 	{
@@ -125,6 +134,35 @@ void UMassBattleUnitGalleryWorldSubsystem::InitializeGallery()
 		if (!FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryHideUI")))
 		{
 			GalleryWidget->AddToViewport(1000);
+		}
+	}
+}
+
+void UMassBattleUnitGalleryWorldSubsystem::InitializeBatchFxRenderers(UWorld& World)
+{
+	const UMassBattleUnitGallerySettings* Settings = GetDefault<UMassBattleUnitGallerySettings>();
+	for (const TSoftClassPtr<AActor>& SoftRendererClass : Settings->BatchFxRendererClasses)
+	{
+		UClass* RendererClass = SoftRendererClass.LoadSynchronous();
+		if (!RendererClass)
+		{
+			continue;
+		}
+
+		bool bAlreadyPresent = false;
+		for (TActorIterator<AActor> It(&World, RendererClass); It; ++It)
+		{
+			bAlreadyPresent = true;
+			break;
+		}
+		if (bAlreadyPresent)
+		{
+			continue;
+		}
+
+		if (AActor* Renderer = World.SpawnActor<AActor>(RendererClass, FTransform::Identity))
+		{
+			SpawnedBatchFxRenderers.Add(Renderer);
 		}
 	}
 }

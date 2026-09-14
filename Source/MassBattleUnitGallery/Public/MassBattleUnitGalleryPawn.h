@@ -34,6 +34,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "MassBattle Gallery|Camera")
 	void ResetView();
 
+	/** Fits the newly selected unit while preserving the user's orbit angle. */
+	UFUNCTION(BlueprintCallable, Category = "MassBattle Gallery|Camera")
+	void ResetZoom();
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -62,4 +66,5 @@ private:
 	float OrbitYaw = -90.0f;
 	float OrbitPitch = -25.0f;
 	float ZoomScale = 1.0f;
+	bool bHasCommandLineViewOverride = false;
 };

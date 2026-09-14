@@ -7,6 +7,7 @@
 class AMassBattleUnitGalleryPawn;
 class AMassBattleUnitGalleryStage;
 class UMassBattleUnitGalleryWidget;
+class AActor;
 
 UCLASS()
 class MASSBATTLEUNITGALLERY_API UMassBattleUnitGalleryWorldSubsystem : public UWorldSubsystem
@@ -20,6 +21,7 @@ public:
 private:
 	bool IsGalleryWorld(const UWorld& World) const;
 	void InitializeGallery();
+	void InitializeBatchFxRenderers(UWorld& World);
 
 	UPROPERTY(Transient)
 	TObjectPtr<AMassBattleUnitGalleryStage> Stage;
@@ -29,4 +31,7 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMassBattleUnitGalleryWidget> GalleryWidget;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AActor>> SpawnedBatchFxRenderers;
 };

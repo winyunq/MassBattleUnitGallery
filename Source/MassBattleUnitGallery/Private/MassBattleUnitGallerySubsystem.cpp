@@ -29,58 +29,41 @@ namespace
 			|| Path.Contains(TEXT("/_Trash"), ESearchCase::IgnoreCase);
 	}
 
+	bool TryGetCanonicalUnitPath(const FAssetData& Asset, FString& OutCanonicalPath)
+	{
+		const FString AssetName = Asset.AssetName.ToString();
+		const FString PackagePath = Asset.PackagePath.ToString();
+		static const FString ArticulatedFolder = TEXT("/Articulated");
+		if (!PackagePath.EndsWith(ArticulatedFolder, ESearchCase::IgnoreCase))
+		{
+			return false;
+		}
+
+		FString CanonicalName = AssetName;
+		if (!CanonicalName.RemoveFromEnd(TEXT("_Articulated_AgentConfig"), ESearchCase::IgnoreCase)
+			&& !CanonicalName.RemoveFromEnd(TEXT("_ArticulatedCandidate_AgentConfig"), ESearchCase::IgnoreCase))
+		{
+			return false;
+		}
+
+		const FString ParentPath = PackagePath.LeftChop(ArticulatedFolder.Len());
+		OutCanonicalPath = FString::Printf(TEXT("%s/%s.%s"), *ParentPath, *CanonicalName, *CanonicalName);
+		return true;
+	}
+
 }
 
 void UMassBattleUnitGallerySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
-
-	FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
-	IAssetRegistry& AssetRegistry = AssetRegistryModule.Get();
-	// In standalone editor-game runs the game instance can be created just before
-	// the editor starts its normal asynchronous SearchAllAssets pass. Start that pass
-	// synchronously here so the gallery never publishes a transient empty catalog.
-	// In PIE and cooked games SearchAllAssets has normally already been performed,
-	// making this branch a no-op.
-	if (!AssetRegistry.IsSearchAllAssets())
-	{
-		AssetRegistry.SearchAllAssets(true);
-	}
-
-	if (AssetRegistry.IsGathering())
-	{
-		AssetRegistryFilesLoadedHandle = AssetRegistry.OnFilesLoaded().AddUObject(
-			this, &UMassBattleUnitGallerySubsystem::HandleAssetRegistryFilesLoaded);
-	}
-	else
-	{
-		RefreshCatalog(true);
-	}
+	// The gallery catalog is intentionally lazy. The gallery widget/stage calls
+	// RefreshCatalog when the gallery is actually opened; front-end GameInstance
+	// creation must never scan /Game or synchronously load every unit asset.
 }
 
 void UMassBattleUnitGallerySubsystem::Deinitialize()
 {
-	if (AssetRegistryFilesLoadedHandle.IsValid())
-	{
-		if (FAssetRegistryModule* AssetRegistryModule = FModuleManager::GetModulePtr<FAssetRegistryModule>(TEXT("AssetRegistry")))
-		{
-			AssetRegistryModule->Get().OnFilesLoaded().Remove(AssetRegistryFilesLoadedHandle);
-		}
-		AssetRegistryFilesLoadedHandle.Reset();
-	}
-
 	Super::Deinitialize();
-}
-
-void UMassBattleUnitGallerySubsystem::HandleAssetRegistryFilesLoaded()
-{
-	if (AssetRegistryFilesLoadedHandle.IsValid())
-	{
-		FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"))
-			.Get().OnFilesLoaded().Remove(AssetRegistryFilesLoadedHandle);
-		AssetRegistryFilesLoadedHandle.Reset();
-	}
-	RefreshCatalog(true);
 }
 
 void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
@@ -103,6 +86,7 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 	}
 
 	Catalog.Reset();
+	CatalogPathAliases.Reset();
 
 	const UMassBattleUnitGallerySettings* Settings = GetDefault<UMassBattleUnitGallerySettings>();
 	FARFilter Filter;
@@ -119,9 +103,27 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 
 	TArray<FAssetData> Assets;
 	AssetRegistry.GetAssets(Filter, Assets);
+	TSet<FString> AvailableObjectPaths;
+	AvailableObjectPaths.Reserve(Assets.Num());
+	for (const FAssetData& Asset : Assets)
+	{
+		AvailableObjectPaths.Add(Asset.GetObjectPathString().ToLower());
+	}
 
 	for (const FAssetData& Asset : Assets)
 	{
+		FString CanonicalObjectPath;
+		const bool bHasCanonicalUnit = TryGetCanonicalUnitPath(Asset, CanonicalObjectPath)
+			&& AvailableObjectPaths.Contains(CanonicalObjectPath.ToLower());
+		if (bHasCanonicalUnit)
+		{
+			CatalogPathAliases.Add(Asset.GetObjectPathString().ToLower(), CanonicalObjectPath);
+			if (!Settings->bIncludeAuthoringIntermediateUnits)
+			{
+				continue;
+			}
+		}
+
 		UMassBattleAgentConfigDataAsset* Unit = Cast<UMassBattleAgentConfigDataAsset>(Asset.GetAsset());
 		if (!Unit)
 		{
@@ -174,4 +176,13 @@ int32 UMassBattleUnitGallerySubsystem::FindUnitIndexByPath(const FString& Object
 	{
 		return Entry.ObjectPath.Equals(ObjectPath, ESearchCase::IgnoreCase);
 	});
+}
+
+FString UMassBattleUnitGallerySubsystem::ResolveCatalogObjectPath(const FString& ObjectPath) const
+{
+	if (const FString* CanonicalPath = CatalogPathAliases.Find(ObjectPath.ToLower()))
+	{
+		return *CanonicalPath;
+	}
+	return ObjectPath;
 }

@@ -30,6 +30,10 @@
 			"Enabled": true
 		},
 		{
+			"Name": "MassBattleSingleTurret",
+			"Enabled": true
+		},
+		{
 			"Name": "LandmarkSystem",
 			"Enabled": true
 		}

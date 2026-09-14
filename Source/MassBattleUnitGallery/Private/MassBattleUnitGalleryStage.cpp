@@ -34,6 +34,8 @@
 #include "ImageUtils.h"
 #include "MassAPISubsystem.h"
 #include "MassBattleStructs.h"
+#include "MBSTSingleTurretBlueprintLibrary.h"
+#include "MBSTSingleTurretTypes.h"
 #include "MassBattleUnitGalleryPawn.h"
 #include "MassBattleUnitGallerySettings.h"
 #include "MassBattleUnitGallerySubsystem.h"
@@ -460,6 +462,21 @@ void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 					PrimaryLocation->InitialLocation.Y,
 					WorldXYError,
 					HistoryXYError);
+
+				if (MassAPI->HasTag<FMBSTSingleTurretTag>(PrimaryEntity))
+				{
+					const FRotating* BodyRotation =
+						MassAPI->GetFragmentPtr<FRotating>(PrimaryEntity);
+					const FMBSTSingleTurretState* TurretState =
+						MassAPI->GetFragmentPtr<FMBSTSingleTurretState>(PrimaryEntity);
+					UE_LOG(LogMassBattleUnitGallery, Display,
+						TEXT("Static single-turret invariant: BodyYaw=%.6f CurrentTurretYaw=%.6f TargetTurretYaw=%.6f Z=%.6f InitialZ=%.6f"),
+						BodyRotation ? BodyRotation->Rotation.Yaw : 0.0f,
+						TurretState ? TurretState->CurrentYawDegrees : 0.0f,
+						TurretState ? TurretState->TargetYawDegrees : 0.0f,
+						PrimaryLocation->Location.Z,
+						PrimaryLocation->InitialLocation.Z);
+				}
 			}
 		}
 	}
@@ -595,6 +612,8 @@ void AMassBattleUnitGalleryStage::InitializeSelection()
 	CurrentBehaviorSlot = FMath::Clamp(SavedBehaviorSlot, 0, 4);
 	bBehaviorPreviewActive = bSavedBehaviorPreview;
 	bAutoRepeat = true;
+	SavedPrimaryPath = CatalogSubsystem->ResolveCatalogObjectPath(SavedPrimaryPath);
+	SavedSecondaryPath = CatalogSubsystem->ResolveCatalogObjectPath(SavedSecondaryPath);
 	if (UMassBattleAgentConfigDataAsset* SavedPrimary = LoadUnitFromPath(SavedPrimaryPath))
 	{
 		PrimaryUnit = SavedPrimary;
@@ -703,6 +722,11 @@ void AMassBattleUnitGalleryStage::SetPrimaryUnit(UMassBattleAgentConfigDataAsset
 		return;
 	}
 	PrimaryUnit = NewUnit;
+	for (TActorIterator<AMassBattleUnitGalleryPawn> It(GetWorld()); It; ++It)
+	{
+		It->ResetZoom();
+		break;
+	}
 	if (ViewMode == EMassBattleGalleryViewMode::Gallery)
 	{
 		SecondaryUnit = GallerySandbagUnit ? GallerySandbagUnit.Get() : NewUnit;
@@ -763,8 +787,26 @@ void AMassBattleUnitGalleryStage::PlayBehavior(
 	const int32 SlotIndex,
 	const EMassBattleGalleryPlaybackMode PlaybackMode)
 {
+	if (Behavior == EMassBattleGalleryBehavior::Hit)
+	{
+		if (IsEntityAlive(PrimaryEntity))
+		{
+			// A hit is a command to the current unit, not a reason to respawn it.
+			FEntityArray Targets;
+			Targets.Entities.Add(PrimaryEntity);
+			FDamage_Point Damage;
+			Damage.Damage = 0.0f;
+			Damage.CritProbability = 0.0f;
+			TArray<FDmgResult> Results;
+			UMassBattleFuncLib::ApplyPointDamageAndDebuff(
+				this, Results, Targets, FEntityArray(), FEntityHandle(), FEntityHandle(),
+				SecondarySpawnLocation, Damage);
+			SetStatus(NSLOCTEXT("MassBattleUnitGallery", "NativeHitSubmitted", "已向展示单位施加一次受击。"));
+		}
+		return;
+	}
 	const TArray<int32> ValidSlots = GetValidBehaviorSlots(Behavior);
-	if (ValidSlots.IsEmpty())
+	if (ValidSlots.IsEmpty() && Behavior != EMassBattleGalleryBehavior::Attack)
 	{
 		SetStatus(FText::Format(
 			NSLOCTEXT("MassBattleUnitGallery", "BehaviorNotAuthored", "{0}：此单位没有配置该 MassBattleFrame 动画。"),
@@ -774,7 +816,8 @@ void AMassBattleUnitGalleryStage::PlayBehavior(
 
 	CurrentBehavior = Behavior;
 	CurrentPlaybackMode = PlaybackMode;
-	CurrentBehaviorSlot = ValidSlots.Contains(SlotIndex) ? SlotIndex : ValidSlots[0];
+	CurrentBehaviorSlot = ValidSlots.Contains(SlotIndex) ? SlotIndex
+		: (ValidSlots.IsEmpty() ? INDEX_NONE : ValidSlots[0]);
 	CurrentBehaviorSlots = ValidSlots;
 	bBehaviorPreviewActive = true;
 	LastSelectedAction = Behavior == EMassBattleGalleryBehavior::Attack
@@ -896,20 +939,26 @@ void AMassBattleUnitGalleryStage::BeginUnitHereRebuild(const EMassBattleGalleryA
 	const float PrimaryX = bCenteredGallery ? 0.0f : (SecondaryUnit ? -CurrentUnitDistance * 0.5f : 0.0f);
 	const float SecondaryX = bCenteredGallery ? CurrentUnitDistance : CurrentUnitDistance * 0.5f;
 	const FVector SurfaceOrigin = GetDisplaySurfaceOrigin();
+	// UnitHere treats the submitted Z as ground level and adds a flying unit's
+	// authored FlyHeight during spawn.  Keep the passive preview target at that
+	// same authored altitude; otherwise an aircraft at 256 uu aims every gun
+	// tracer diagonally down at a sandbag left on the stage deck.
+	const float PrimaryFlightHeight = PrimaryUnit->Move.Z.bCanFly
+		? FMath::Max(0.0f, (PrimaryUnit->Move.Z.FlyHeight.X + PrimaryUnit->Move.Z.FlyHeight.Y) * 0.5f)
+		: 0.0f;
 	PrimarySpawnLocation = SurfaceOrigin + FVector(PrimaryX, 0.0f, 0.0f);
-	SecondaryAnchorLocation = SurfaceOrigin + FVector(SecondaryX, 0.0f, 0.0f);
+	SecondaryAnchorLocation = SurfaceOrigin + FVector(SecondaryX, 0.0f, PrimaryFlightHeight);
 	SecondarySpawnLocation = SecondaryAnchorLocation;
 
 	ActivePrimaryTeam = FMath::Clamp(Settings->PrimaryTeam, 0, 9);
 	// Ordinary gallery states are genuinely teammate-only. MassBattleFrame still
 	// applies its native team filter to an explicit ChaseAttack target, however,
-	// so Attack/Hit previews temporarily use the configured test team. Passivity
+	// so Attack previews temporarily use the configured test team. Passivity
 	// is independent of team: only the showcased entity is submitted to the task,
 	// and ApplyPassiveSandbagPolicy disables every active intent on the sandbag.
 	const bool bInteractionPreview = RequestedAction == EMassBattleGalleryAction::CombatAttack
 		|| (bBehaviorPreviewActive
-			&& (CurrentBehavior == EMassBattleGalleryBehavior::Attack
-				|| CurrentBehavior == EMassBattleGalleryBehavior::Hit));
+			&& CurrentBehavior == EMassBattleGalleryBehavior::Attack);
 	ActiveTargetTeam = bInteractionPreview
 		? FMath::Clamp(Settings->TargetTeam, 0, 9)
 		: ActivePrimaryTeam;
@@ -919,7 +968,8 @@ void AMassBattleUnitGalleryStage::BeginUnitHereRebuild(const EMassBattleGalleryA
 	}
 
 	UMassBattleAgentConfigDataAsset* PrimarySpawnConfig = PrimaryUnit;
-	if (bBehaviorPreviewActive && CurrentBehavior != EMassBattleGalleryBehavior::Attack)
+	if (bBehaviorPreviewActive && CurrentBehavior != EMassBattleGalleryBehavior::Attack
+		&& CurrentBehavior != EMassBattleGalleryBehavior::Hit)
 	{
 		if (UMassBattleAgentConfigDataAsset* PreviewConfig = PreparePrimaryPreviewConfig())
 		{
@@ -1053,9 +1103,6 @@ bool AMassBattleUnitGalleryStage::SubmitUnitHere(
 	UnitHere->Team = Team;
 	UnitHere->HealthOverride = HealthOverride;
 	UnitHere->SpawnSpacing = 1.0f;
-	UnitHere->bOverrideHealthBarVisibility = HealthOverride > 0.0f;
-	UnitHere->bShowHealthBarByDefault = HealthOverride > 0.0f;
-	UnitHere->bShowHealthBarOnSelected = true;
 	UGameplayStatics::FinishSpawningActor(UnitHere, SpawnTransform);
 	return true;
 }
@@ -1145,13 +1192,17 @@ void AMassBattleUnitGalleryStage::FinishUnitHereRebuild()
 	CurrentAction = PendingAction;
 	AnchorPrimaryEntityAtWorldOrigin();
 	ApplyPassiveSandbagPolicy();
+	// UnitHere has already applied the passive target's own ground/capsule
+	// offset. Snap it to the gallery-owned airborne anchor before activating an
+	// attack task so even the first burst uses the level flight line.
+	UpdateSandbagMotion(0.0f);
 	if (FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics")))
 	{
 		if (UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this))
 		{
 			const FAttack* TargetAttack = MassAPI->GetFragmentPtr<FAttack>(SecondaryEntity);
 			const FTrace* TargetTrace = MassAPI->GetFragmentPtr<FTrace>(SecondaryEntity);
-			const FRender* TargetRender = MassAPI->GetFragmentPtr<FRender>(SecondaryEntity);
+			const FVisualize* TargetVisualize = MassAPI->GetFragmentPtr<FVisualize>(SecondaryEntity);
 			const bool bHasActiveIntent = MassAPI->HasFlag(SecondaryEntity, TEXT("Attacking"))
 				|| MassAPI->HasFlag(SecondaryEntity, TEXT("Chasing"))
 				|| MassAPI->HasFlag(SecondaryEntity, TEXT("Patrolling"))
@@ -1162,7 +1213,7 @@ void AMassBattleUnitGalleryStage::FinishUnitHereRebuild()
 				TargetTrace && TargetTrace->bEnable ? TEXT("enabled") : TEXT("disabled"),
 				bHasActiveIntent ? TEXT("true") : TEXT("false"),
 				PrimaryEntity == SecondaryEntity ? TEXT("true") : TEXT("false"),
-				TargetRender && TargetRender->bEnable ? TEXT("visible") : TEXT("hidden"),
+				TargetVisualize && TargetVisualize->bEnable ? TEXT("visible") : TEXT("hidden"),
 				ActiveTargetTeam == ActivePrimaryTeam ? TEXT("teammate") : TEXT("interaction-test-opponent"));
 		}
 	}
@@ -1202,9 +1253,9 @@ void AMassBattleUnitGalleryStage::ApplyPassiveSandbagPolicy()
 	// ordinary MassBattle reactions on the target entity.
 	UMassBattleFuncLib::SetAgentControlMode(this, SecondaryEntity, EAgentControlMode::PlayerDriven);
 	const UMassBattleUnitGallerySettings* Settings = GetDefault<UMassBattleUnitGallerySettings>();
-	if (FRender* Render = MassAPI->GetFragmentPtr<FRender>(SecondaryEntity))
+	if (FVisualize* Visualize = MassAPI->GetFragmentPtr<FVisualize>(SecondaryEntity))
 	{
-		Render->bEnable = !(ViewMode == EMassBattleGalleryViewMode::Gallery
+		Visualize->bEnable = !(ViewMode == EMassBattleGalleryViewMode::Gallery
 			&& Settings->bHideGallerySandbag);
 	}
 
@@ -1299,6 +1350,7 @@ void AMassBattleUnitGalleryStage::AnchorPrimaryEntityAtWorldOrigin()
 	{
 		return;
 	}
+	const bool bSingleTurretExhibit = MassAPI->HasTag<FMBSTSingleTurretTag>(PrimaryEntity);
 
 	if (FLocating* Locating = MassAPI->GetFragmentPtr<FLocating>(PrimaryEntity))
 	{
@@ -1313,6 +1365,13 @@ void AMassBattleUnitGalleryStage::AnchorPrimaryEntityAtWorldOrigin()
 		Locating->PreLocation.Y = 0.0f;
 		Locating->InitialLocation.X = 0.0f;
 		Locating->InitialLocation.Y = 0.0f;
+		if (bSingleTurretExhibit)
+		{
+			// Static exhibits are presentation objects, not ground-simulation
+			// participants. Preserve the authored spawn altitude as well as XY.
+			Locating->Location.Z = Locating->InitialLocation.Z;
+			Locating->PreLocation.Z = Locating->InitialLocation.Z;
+		}
 
 		if (FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics"))
 			&& (!FMath::IsNearlyZero(PreviousLocation.X, UE_KINDA_SMALL_NUMBER)
@@ -1330,6 +1389,39 @@ void AMassBattleUnitGalleryStage::AnchorPrimaryEntityAtWorldOrigin()
 	// Do not let an accumulated movement intent re-apply displacement next frame.
 	// Attack remains a native ChaseAttack task; at authored range it can attack the
 	// invisible target without translating the showcased entity.
+	//
+	// A single-turret exhibit has a stronger invariant: the vehicle hull is a
+	// static presentation platform. Native ChaseAttack may still publish chassis
+	// steering, but the gallery consumes only its target/combat intent. The turret
+	// receives that target explicitly below and remains the sole rotating part.
+	if (bSingleTurretExhibit)
+	{
+		if (FMove* Move = MassAPI->GetFragmentPtr<FMove>(PrimaryEntity))
+		{
+			Move->XY.bStopActiveMovement = true;
+			Move->Z.bEnable = false;
+		}
+		if (FRotating* Rotating = MassAPI->GetFragmentPtr<FRotating>(PrimaryEntity))
+		{
+			Rotating->Rotation = FRotator3f::ZeroRotator;
+			Rotating->Direction = FVector3f::ForwardVector;
+			Rotating->RotationQuat = FQuat4f::Identity;
+			Rotating->DesiredRotationQuat = FQuat4f::Identity;
+		}
+
+		if (MassAPI->IsValid(SecondaryEntity))
+		{
+			if (const FLocating* TargetLocation =
+				MassAPI->GetFragmentPtr<FLocating>(SecondaryEntity))
+			{
+				UMBSTSingleTurretBlueprintLibrary::AimTurretAtWorldLocation(
+					this,
+					PrimaryEntity,
+					TargetLocation->Location,
+					false);
+			}
+		}
+	}
 	if (FMoving* Moving = MassAPI->GetFragmentPtr<FMoving>(PrimaryEntity))
 	{
 		Moving->CurrentVelocity.X = 0.0f;
@@ -1343,6 +1435,15 @@ void AMassBattleUnitGalleryStage::AnchorPrimaryEntityAtWorldOrigin()
 		Moving->Goal.X = 0.0f;
 		Moving->Goal.Y = 0.0f;
 		Moving->bMovingToGoal = false;
+		if (bSingleTurretExhibit)
+		{
+			Moving->CurrentVelocity = FVector3f::ZeroVector;
+			Moving->DesiredVelocity = FVector3f::ZeroVector;
+			Moving->PendingInputVector = FVector3f::ZeroVector;
+			Moving->LastInputVector = FVector3f::ZeroVector;
+			Moving->CurrentAngularVelocity = 0.0f;
+			Moving->bMoveInputIgnored = true;
+		}
 	}
 }
 
@@ -1389,26 +1490,25 @@ void AMassBattleUnitGalleryStage::UpdateSandbagMotion(const float DeltaSeconds)
 	const UMassBattleUnitGallerySettings* Settings = GetDefault<UMassBattleUnitGallerySettings>();
 	FVector TargetLocation = SecondaryAnchorLocation;
 	if (ViewMode == EMassBattleGalleryViewMode::Gallery
-		&& Settings->bEnableGallerySandbagFigureEight)
+		&& Settings->bEnableGallerySandbagYawSweep)
 	{
-		const float Period = FMath::Max(1.0f, Settings->GallerySandbagFigureEightPeriod);
+		const float Period = FMath::Max(1.0f, Settings->GallerySandbagYawSweepPeriod);
 		SandbagMotionPhase = FMath::Fmod(
 			SandbagMotionPhase + DeltaSeconds * UE_TWO_PI / Period,
 			UE_TWO_PI);
 
-		// A deterministic Gerono figure-eight keeps VFX comparisons reproducible.
-		// The range-most point is exactly Attack.Range; the rest of the path stays
-		// inside it, so ranged attackers do not oscillate in and out of range.
-		const float LateralAmplitude = FMath::Clamp(
-			CurrentUnitDistance * Settings->GallerySandbagFigureEightWidthRatio,
-			25.0f,
-			300.0f);
-		const float ForwardAmplitude = FMath::Clamp(LateralAmplitude * 0.75f, 20.0f, 240.0f);
-		const float LocalForward = CurrentUnitDistance - ForwardAmplitude
-			+ ForwardAmplitude * FMath::Sin(SandbagMotionPhase);
-		const float LocalLateral = LateralAmplitude * FMath::Sin(2.0f * SandbagMotionPhase);
-		const FVector LocalOffset(LocalForward, LocalLateral, 0.0f);
-		TargetLocation = GetDisplaySurfaceOrigin() + LocalOffset;
+		// Keep the target at a fixed range and sweep deterministically around the
+		// displayed unit's native UE +X forward axis. No model/import coordinate
+		// conversion participates in this gallery-only target motion.
+		const float SweepHalfAngle = FMath::Clamp(
+			Settings->GallerySandbagYawAmplitudeDegrees,
+			0.0f,
+			90.0f);
+		const float SweepYaw = SweepHalfAngle * FMath::Sin(SandbagMotionPhase);
+		const FVector RadialOffset = FRotator(0.0f, SweepYaw, 0.0f).RotateVector(
+			FVector(CurrentUnitDistance, 0.0f, 0.0f));
+		TargetLocation = PrimarySpawnLocation + RadialOffset;
+		TargetLocation.Z = SecondaryAnchorLocation.Z;
 	}
 
 	SecondarySpawnLocation = TargetLocation;
@@ -1465,9 +1565,9 @@ void AMassBattleUnitGalleryStage::ExecuteCurrentAction()
 
 void AMassBattleUnitGalleryStage::StartCombatAttack()
 {
-	if (!PrimaryUnit || !PrimaryUnit->Attack.bEnable)
+	if (!PrimaryUnit)
 	{
-		SetStatus(NSLOCTEXT("MassBattleUnitGallery", "AttackDisabled", "主单位的 MassBattleFrame Attack 未启用。"));
+		SetStatus(NSLOCTEXT("MassBattleUnitGallery", "NoPrimary", "请选择一个 MassBattleFrame 主单位。"));
 		return;
 	}
 	if (!IsEntityAlive(PrimaryEntity) || !IsEntityAlive(SecondaryEntity))
@@ -1489,6 +1589,34 @@ void AMassBattleUnitGalleryStage::StartCombatAttack()
 	if (AttackTask)
 	{
 		AttackTask->Activate();
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics")))
+	{
+		UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this);
+		const FLocating* PrimaryLocating = MassAPI
+			? MassAPI->GetFragmentPtr<FLocating>(PrimaryEntity)
+			: nullptr;
+		const FLocating* TargetLocating = MassAPI
+			? MassAPI->GetFragmentPtr<FLocating>(SecondaryEntity)
+			: nullptr;
+		if (PrimaryLocating && TargetLocating)
+		{
+			const FVector ToTarget = TargetLocating->Location - PrimaryLocating->Location;
+			UE_LOG(LogMassBattleUnitGallery, Display,
+				TEXT("Attack alignment: Primary=(%.3f,%.3f,%.3f) Target=(%.3f,%.3f,%.3f) Delta=(%.3f,%.3f,%.3f) Direction=(%.6f,%.6f,%.6f)"),
+				PrimaryLocating->Location.X,
+				PrimaryLocating->Location.Y,
+				PrimaryLocating->Location.Z,
+				TargetLocating->Location.X,
+				TargetLocating->Location.Y,
+				TargetLocating->Location.Z,
+				ToTarget.X,
+				ToTarget.Y,
+				ToTarget.Z,
+				ToTarget.GetSafeNormal().X,
+				ToTarget.GetSafeNormal().Y,
+				ToTarget.GetSafeNormal().Z);
+		}
 	}
 	RepeatCountdown = -1.0f;
 	SetStatus(FText::Format(
@@ -1588,6 +1716,11 @@ void AMassBattleUnitGalleryStage::StartBehaviorPreview()
 	if (CurrentBehavior == EMassBattleGalleryBehavior::Attack)
 	{
 		StartCombatAttack();
+		return;
+	}
+	if (CurrentBehavior == EMassBattleGalleryBehavior::Hit)
+	{
+		PlayBehavior(CurrentBehavior, CurrentBehaviorSlot, CurrentPlaybackMode);
 		return;
 	}
 	CurrentBehaviorSlots = GetValidBehaviorSlots(CurrentBehavior);
@@ -1914,12 +2047,31 @@ FVector AMassBattleUnitGalleryStage::GetStageFocusLocation() const
 			return Bounds.GetCenter();
 		}
 	}
+	FVector PrimaryLocation = PrimarySpawnLocation;
+	FVector SecondaryLocation = SecondarySpawnLocation;
+	if (UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this))
+	{
+		if (MassAPI->IsValid(PrimaryEntity))
+		{
+			if (const FLocating* Locating = MassAPI->GetFragmentPtr<FLocating>(PrimaryEntity))
+			{
+				PrimaryLocation = Locating->Location;
+			}
+		}
+		if (MassAPI->IsValid(SecondaryEntity))
+		{
+			if (const FLocating* Locating = MassAPI->GetFragmentPtr<FLocating>(SecondaryEntity))
+			{
+				SecondaryLocation = Locating->Location;
+			}
+		}
+	}
 	const FVector Midpoint = ViewMode == EMassBattleGalleryViewMode::Gallery
-		? PrimarySpawnLocation
+		? PrimaryLocation
 		: (SecondaryUnit
-		? (PrimarySpawnLocation + SecondarySpawnLocation) * 0.5f
-		: PrimarySpawnLocation);
-	return FVector(Midpoint.X, Midpoint.Y, FMath::Max(80.0f, Midpoint.Z + 80.0f));
+		? (PrimaryLocation + SecondaryLocation) * 0.5f
+		: PrimaryLocation);
+	return FVector(Midpoint.X, Midpoint.Y, FMath::Max(24.0f, Midpoint.Z));
 }
 
 float AMassBattleUnitGalleryStage::GetStageFramingRadius() const
@@ -1929,7 +2081,7 @@ float AMassBattleUnitGalleryStage::GetStageFramingRadius() const
 		const FBox Bounds = ReferenceSkeletalMeshActor->GetComponentsBoundingBox(true);
 		if (Bounds.IsValid)
 		{
-			return FMath::Max(180.0f, Bounds.GetExtent().Size() * 1.35f);
+			return FMath::Max(24.0f, Bounds.GetExtent().Size() * 1.35f);
 		}
 	}
 	const float PrimarySize = PrimaryUnit
@@ -1942,7 +2094,7 @@ float AMassBattleUnitGalleryStage::GetStageFramingRadius() const
 	{
 		// The camera orbits the showcased unit, never the midpoint to a distant
 		// artillery target. The dedicated invisible sandbag remains at range in front.
-		return FMath::Max(180.0f, PrimarySize * 2.0f);
+		return FMath::Max(24.0f, PrimarySize * 2.0f);
 	}
 	return FMath::Max3(CurrentUnitDistance * 0.55f, PrimarySize * 2.0f, SecondarySize * 2.0f);
 }

@@ -18,8 +18,10 @@ public class MassBattleUnitGallery : ModuleRules
 			"DeveloperSettings",
 			"AssetRegistry",
 			"MassEntity",
+			"MassCore",
 			"MassAPI",
 			"MassBattle",
+			"MassBattleSingleTurretRuntime",
 			"LandmarkSystem"
 		});
 

@@ -23,15 +23,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "MassBattle Gallery")
 	int32 FindUnitIndexByPath(const FString& ObjectPath) const;
 
+	/** Resolves a hidden authoring AgentConfig to its canonical catalog unit. */
+	FString ResolveCatalogObjectPath(const FString& ObjectPath) const;
+
 	UFUNCTION(BlueprintPure, Category = "MassBattle Gallery")
 	bool IsCatalogReady() const { return bCatalogInitialized; }
 
 private:
-	void HandleAssetRegistryFilesLoaded();
-
 	UPROPERTY(Transient)
 	TArray<FMassBattleGalleryUnitEntry> Catalog;
 
+	TMap<FString, FString> CatalogPathAliases;
+
 	bool bCatalogInitialized = false;
-	FDelegateHandle AssetRegistryFilesLoadedHandle;
 };

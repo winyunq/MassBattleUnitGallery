@@ -17,6 +17,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "DataAssets/MassBattleAgentConfigDataAsset.h"
+#include "Kismet/GameplayStatics.h"
 #include "MassBattleUnitGalleryStage.h"
 #include "MassBattleUnitGallerySubsystem.h"
 #include "UObject/UnrealType.h"
@@ -173,6 +174,7 @@ TSharedRef<SWidget> UMassBattleUnitGalleryWidget::RebuildWidget()
 	{
 		BuildInterface();
 	}
+	EnsureReturnButton();
 	// Apply presentation values before Super builds the Slate hierarchy. Several
 	// Slate text widgets retain pointers into their owning style; replacing a
 	// complete style after construction can invalidate those pointers.
@@ -211,6 +213,7 @@ TSharedRef<SWidget> UMassBattleUnitGalleryWidget::RebuildWidget()
 	ConfigureGalleryButton(Cast<UButton>(WidgetTree->FindWidget(TEXT("CatalogRefreshButton"))));
 	ConfigureGalleryButton(Cast<UButton>(WidgetTree->FindWidget(TEXT("ResetStageButton"))));
 	ConfigureGalleryButton(Cast<UButton>(WidgetTree->FindWidget(TEXT("SwapUnitsButton"))));
+	ConfigureGalleryButton(Cast<UButton>(WidgetTree->FindWidget(TEXT("ReturnToMainPageButton"))));
 	return Super::RebuildWidget();
 }
 
@@ -266,6 +269,7 @@ void UMassBattleUnitGalleryWidget::ResolveWidgetBindings()
 	RefreshCatalogButton = Cast<UButton>(WidgetTree->FindWidget(TEXT("CatalogRefreshButton")));
 	ResetButton = Cast<UButton>(WidgetTree->FindWidget(TEXT("ResetStageButton")));
 	SwapButton = Cast<UButton>(WidgetTree->FindWidget(TEXT("SwapUnitsButton")));
+	ReturnButton = Cast<UButton>(WidgetTree->FindWidget(TEXT("ReturnToMainPageButton")));
 
 	if (SearchBox)
 	{
@@ -312,6 +316,11 @@ void UMassBattleUnitGalleryWidget::ResolveWidgetBindings()
 		SwapButton->OnClicked.RemoveDynamic(this, &UMassBattleUnitGalleryWidget::SwapUnits);
 		SwapButton->OnClicked.AddDynamic(this, &UMassBattleUnitGalleryWidget::SwapUnits);
 	}
+	if (ReturnButton)
+	{
+		ReturnButton->OnClicked.RemoveDynamic(this, &UMassBattleUnitGalleryWidget::ReturnToMainPage);
+		ReturnButton->OnClicked.AddDynamic(this, &UMassBattleUnitGalleryWidget::ReturnToMainPage);
+	}
 }
 
 void UMassBattleUnitGalleryWidget::NativeDestruct()
@@ -320,8 +329,55 @@ void UMassBattleUnitGalleryWidget::NativeDestruct()
 	{
 		DirectoryFilter->OnSelectionChanged.RemoveDynamic(this, &UMassBattleUnitGalleryWidget::HandleDirectoryChanged);
 	}
+	if (ReturnButton)
+	{
+		ReturnButton->OnClicked.RemoveDynamic(this, &UMassBattleUnitGalleryWidget::ReturnToMainPage);
+	}
 	UnbindStage();
 	Super::NativeDestruct();
+}
+
+void UMassBattleUnitGalleryWidget::EnsureReturnButton()
+{
+	ReturnButton = Cast<UButton>(WidgetTree->FindWidget(TEXT("ReturnToMainPageButton")));
+	if (ReturnButton)
+	{
+		return;
+	}
+
+	UVerticalBox* LeftColumn = Cast<UVerticalBox>(WidgetTree->FindWidget(TEXT("LeftColumn")));
+	if (!LeftColumn)
+	{
+		return;
+	}
+
+	ReturnButton = WidgetTree->ConstructWidget<UButton>(
+		UButton::StaticClass(),
+		TEXT("ReturnToMainPageButton"));
+	UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>(
+		UTextBlock::StaticClass(),
+		TEXT("ReturnToMainPageLabel"));
+	if (!ReturnButton || !Label)
+	{
+		ReturnButton = nullptr;
+		return;
+	}
+
+	ReturnButton->SetBackgroundColor(FLinearColor(0.12f, 0.18f, 0.20f, 1.0f));
+	Label->SetText(NSLOCTEXT("MassBattleUnitGallery", "ReturnToMainPage", "返回主页面"));
+	Label->SetJustification(ETextJustify::Center);
+	Label->SetColorAndOpacity(FSlateColor(TextColor));
+	ReturnButton->AddChild(Label);
+	if (UButtonSlot* ButtonSlot = Cast<UButtonSlot>(Label->Slot))
+	{
+		ButtonSlot->SetPadding(FMargin(GalleryControlPadding));
+	}
+	LeftColumn->InsertChildAt(0, ReturnButton);
+	if (UVerticalBoxSlot* ReturnSlot = Cast<UVerticalBoxSlot>(ReturnButton->Slot))
+	{
+		ReturnSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 12.0f));
+		ReturnSlot->SetHorizontalAlignment(HAlign_Fill);
+	}
 }
 
 void UMassBattleUnitGalleryWidget::BuildInterface()
@@ -780,6 +836,17 @@ void UMassBattleUnitGalleryWidget::RebuildBehaviorList()
 			FText::AsNumber(ValidSlots.Num())),
 			12, ValidSlots.IsEmpty() ? MutedTextColor : TextColor, true);
 
+		if (Behavior == EMassBattleGalleryBehavior::Hit
+			|| (Behavior == EMassBattleGalleryBehavior::Attack && ValidSlots.IsEmpty()))
+		{
+			AddBehaviorButton(BehaviorList,
+				Behavior == EMassBattleGalleryBehavior::Hit
+					? NSLOCTEXT("MassBattleUnitGallery", "ApplyHit", "受击一次")
+					: NSLOCTEXT("MassBattleUnitGallery", "IssueAttack", "攻击目标"),
+				static_cast<int32>(Behavior) * 100 + 1,
+				Stage && Stage->IsBehaviorPreviewActive() && Stage->GetCurrentBehavior() == Behavior);
+			continue;
+		}
 		if (ValidSlots.IsEmpty())
 		{
 			AddText(BehaviorList,
@@ -1047,3 +1114,7 @@ void UMassBattleUnitGalleryWidget::RefreshProjectCatalog()
 }
 void UMassBattleUnitGalleryWidget::ResetStage() { if (Stage) Stage->RebuildStage(); }
 void UMassBattleUnitGalleryWidget::SwapUnits() { if (Stage) Stage->SwapUnits(); }
+void UMassBattleUnitGalleryWidget::ReturnToMainPage()
+{
+	UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Map/Initialization")));
+}

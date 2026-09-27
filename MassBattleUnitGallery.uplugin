@@ -3,7 +3,7 @@
 	"Version": 2,
 	"VersionName": "0.3.0",
 	"FriendlyName": "MassBattle 图鉴与动作测试器",
-	"Description": "MassBattleFrame 单位图鉴与动作测试扩展。单位由 MassUnitInHere 放置，行为由 MassBattleFrame 执行。",
+	"Description": "MassBattleFrame 单位图鉴与动作测试扩展。图鉴持有自身展示单位，行为由 MassBattleFrame 执行。",
 	"Category": "MassBattle",
 	"CreatedBy": "Winyunq",
 	"CanContainContent": true,
@@ -34,7 +34,7 @@
 			"Enabled": true
 		},
 		{
-			"Name": "LandmarkSystem",
+			"Name": "RTSInputSystem",
 			"Enabled": true
 		}
 	]

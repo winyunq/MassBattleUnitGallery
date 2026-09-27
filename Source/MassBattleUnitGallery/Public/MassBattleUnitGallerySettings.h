@@ -20,6 +20,8 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, Category = "Catalog", meta = (DisplayName = "单位搜索根目录"))
 	TArray<FString> UnitSearchRoots;
+	UPROPERTY(Config, EditAnywhere, Category = "Catalog", meta = (DisplayName = "排除图鉴的单位资产路径"))
+	TArray<FString> ExcludedUnitPaths;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Catalog", meta = (DisplayName = "显示不可渲染/内部测试单位"))
 	bool bIncludeNonRenderableUnits = true;
@@ -72,7 +74,7 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Stage", meta = (ClampMin = "0.0", ClampMax = "90.0", DisplayName = "沙袋水平扇扫半角（度）"))
 	float GallerySandbagYawAmplitudeDegrees = 30.0f;
 
-	/** MassUnitInHere 使用的主单位队伍。 */
+	/** 图鉴展示单位使用的队伍。 */
 	UPROPERTY(Config, EditAnywhere, Category = "MassBattleFrame", meta = (ClampMin = "0", ClampMax = "9", DisplayName = "主单位队伍"))
 	int32 PrimaryTeam = 8;
 
@@ -80,13 +82,9 @@ public:
 	UPROPERTY(Config, EditAnywhere, AdvancedDisplay, Category = "MassBattleFrame", meta = (ClampMin = "0", ClampMax = "9", DisplayName = "攻击/受击测试目标队伍"))
 	int32 TargetTeam = 9;
 
-	/** 通过 MassUnitInHere::HealthOverride 写入目标实体。 */
+	/** 图鉴直接写入目标实体的生命值。 */
 	UPROPERTY(Config, EditAnywhere, Category = "MassBattleFrame", meta = (ClampMin = "1.0", DisplayName = "沙袋生命值"))
 	float TrainingTargetHealth = 100000.0f;
-
-	/** 等待 MassUnitInHere 生成结果进入 MassBattleFrame 空间索引的最大轮询次数。 */
-	UPROPERTY(Config, EditAnywhere, Category = "MassBattleFrame", meta = (ClampMin = "1", ClampMax = "600", DisplayName = "UnitHere 定位重试次数"))
-	int32 UnitHereResolveAttempts = 120;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Bootstrap", meta = (DisplayName = "图鉴关卡名称"))
 	FName GalleryMapName = TEXT("L_MassBattleUnitGallery");

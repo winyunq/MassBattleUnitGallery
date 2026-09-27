@@ -1,7 +1,68 @@
 #include "MassBattleUnitGalleryTypes.h"
 
 #include "DataAssets/MassBattleAgentConfigDataAsset.h"
+#include "Internationalization/Culture.h"
+#include "Internationalization/Internationalization.h"
+#include "RTSInputPanelSettings.h"
 #include "UObject/UnrealType.h"
+
+namespace
+{
+	bool IsChineseLanguage()
+	{
+		const TSharedPtr<FCulture> Culture = FInternationalization::Get().GetCurrentLanguage();
+		return Culture.IsValid() && Culture->GetTwoLetterISOLanguageName().Equals(TEXT("zh"), ESearchCase::IgnoreCase);
+	}
+
+	FString MakeEnglishUnitName(FString Value)
+	{
+		int32 Separator = INDEX_NONE;
+		if (Value.FindLastChar(TEXT('.'), Separator))
+		{
+			Value = Value.Mid(Separator + 1);
+		}
+		Value.ReplaceInline(TEXT("_AgentConfig"), TEXT(""), ESearchCase::IgnoreCase);
+		Value.ReplaceInline(TEXT("AgentConfig_"), TEXT(""), ESearchCase::IgnoreCase);
+		Value.ReplaceInline(TEXT("_Handpainted"), TEXT(""), ESearchCase::IgnoreCase);
+		Value.ReplaceInline(TEXT("Gen_"), TEXT(""), ESearchCase::IgnoreCase);
+		Value.ReplaceInline(TEXT("Common_"), TEXT(""), ESearchCase::IgnoreCase);
+		Value.ReplaceInline(TEXT("ChinaWW2"), TEXT(""), ESearchCase::IgnoreCase);
+		Value.ReplaceInline(TEXT("JapanWW2"), TEXT(""), ESearchCase::IgnoreCase);
+		Value.ReplaceInline(TEXT("GermanyWW2"), TEXT(""), ESearchCase::IgnoreCase);
+		Value.ReplaceInline(TEXT("BritainWW2"), TEXT(""), ESearchCase::IgnoreCase);
+		Value.ReplaceInline(TEXT("SovietWW2"), TEXT(""), ESearchCase::IgnoreCase);
+		Value.ReplaceInline(TEXT("_"), TEXT(" "));
+
+		FString Result;
+		for (int32 Index = 0; Index < Value.Len(); ++Index)
+		{
+			const TCHAR Character = Value[Index];
+			const TCHAR Previous = Index > 0 ? Value[Index - 1] : TEXT(' ');
+			if (FChar::IsUpper(Character) && FChar::IsLower(Previous))
+			{
+				Result.AppendChar(TEXT(' '));
+			}
+			Result.AppendChar(Character);
+		}
+		Result.TrimStartAndEndInline();
+		while (Result.ReplaceInline(TEXT("  "), TEXT(" ")) > 0)
+		{
+		}
+		return Result;
+	}
+
+	const FRTSMassUnitTypeProtocol* FindUnitProtocol(const UMassBattleAgentConfigDataAsset* Unit)
+	{
+		if (!Unit)
+		{
+			return nullptr;
+		}
+		return RTSUnitTypeProtocol::FindByNetworkKeyOrSubType(
+			RTSUnitTypeProtocol::GetSettings(),
+			FName(*Unit->GetPathName()),
+			Unit->SubType.Index);
+	}
+}
 
 FText GetMassBattleGalleryActionText(const EMassBattleGalleryAction Action)
 {
@@ -88,6 +149,16 @@ FText GetMassBattleGalleryUnitDisplayName(const UMassBattleAgentConfigDataAsset*
 		return FText::GetEmpty();
 	}
 
+	const FRTSMassUnitTypeProtocol* Protocol = FindUnitProtocol(Unit);
+	if (IsChineseLanguage() && Protocol && !Protocol->DisplayName.TrimStartAndEnd().IsEmpty())
+	{
+		return FText::FromString(Protocol->DisplayName);
+	}
+	if (!IsChineseLanguage() && Protocol && !Protocol->TypeKey.TrimStartAndEnd().IsEmpty())
+	{
+		return FText::FromString(MakeEnglishUnitName(Protocol->TypeKey));
+	}
+
 	static const FName AuthoredNameProperties[] = {
 		TEXT("Name"),
 		TEXT("DisplayName"),
@@ -121,5 +192,5 @@ FText GetMassBattleGalleryUnitDisplayName(const UMassBattleAgentConfigDataAsset*
 		}
 	}
 
-	return FText::FromString(Unit->GetName());
+	return FText::FromString(MakeEnglishUnitName(Unit->GetName()));
 }

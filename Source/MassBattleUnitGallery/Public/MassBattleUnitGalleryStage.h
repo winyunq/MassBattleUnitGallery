@@ -6,7 +6,6 @@
 #include "MassBattleUnitGalleryTypes.h"
 #include "MassBattleUnitGalleryStage.generated.h"
 
-class AMassUnitInHere;
 class ASkeletalMeshActor;
 class UMassBattleAgentConfigDataAsset;
 class UMassBattleBPTaskAgentsChaseAttack;
@@ -18,13 +17,9 @@ class USpotLightComponent;
 class UStaticMeshComponent;
 struct FAnimData;
 
-/**
- * Thin MassBattleFrame gallery controller.
- *
- * Units are never authored or spawned by a parallel gallery implementation.
- * Every preview slot is materialized through the project's existing
- * AMassUnitInHere actor, and every action is executed by MassBattleFrame.
- */
+// Thin MassBattleFrame gallery controller. It owns exactly two preview
+// entities (the shown unit and its optional target) through MassBattleFrame's
+// existing spawn API; every action is executed by MassBattleFrame.
 UCLASS(BlueprintType, Blueprintable)
 class MASSBATTLEUNITGALLERY_API AMassBattleUnitGalleryStage : public AActor
 {
@@ -131,25 +126,17 @@ private:
 	 * entities.  This makes source-vs-VAT screenshots directly comparable.
 	 */
 	bool InitializeReferencePreview();
-	void BeginUnitHereRebuild(EMassBattleGalleryAction RequestedAction);
+	/** Coalesces rapid UI selections so only the final two preview entities are ever spawned. */
+	void RequestPreviewRebuild(EMassBattleGalleryAction RequestedAction);
+	void RebuildPreviewEntities(EMassBattleGalleryAction RequestedAction);
 	void DestroyCurrentMassUnits();
-	/**
-	 * Submits the project's existing one-shot AMassUnitInHere placement actor.
-	 * This controller never creates a Mass entity itself.
-	 */
-	bool SubmitUnitHere(
+	FEntityHandle SpawnPreviewEntity(
 		UMassBattleAgentConfigDataAsset* Unit,
 		int32 Team,
 		float HealthOverride,
 		const FVector& Location,
-		const FRotator& Rotation) const;
-	void ResolveUnitHereEntities();
-	FEntityHandle FindUnitHereEntity(
-		int32 Team,
-		const FVector& SlotLocation,
-		const UMassBattleAgentConfigDataAsset* Unit,
-		const FEntityHandle& ExcludedEntity) const;
-	void FinishUnitHereRebuild();
+		const FRotator& Rotation);
+	void FinishPreviewRebuild();
 	/** Keeps the target as a damage-reactive MassBattleFrame unit with no autonomous intent. */
 	void ApplyPassiveSandbagPolicy();
 	/** Pins the centered gallery's displayed Mass Entity to world X=0, Y=0. */
@@ -161,7 +148,6 @@ private:
 	void StartBehaviorPreview();
 	void PlayCurrentBehaviorVariant();
 	void AdvanceBehaviorPreview();
-	UMassBattleAgentConfigDataAsset* PreparePrimaryPreviewConfig();
 	void UpdateAttackAnimationSelection();
 	const FAnimData* GetBehaviorAnimData(EMassBattleGalleryBehavior Behavior) const;
 	void UpdateSandbagMotion(float DeltaSeconds);
@@ -193,13 +179,6 @@ private:
 	/** Dedicated invisible/passive AgentConfig used only by the centered gallery. */
 	UPROPERTY(Transient)
 	TObjectPtr<UMassBattleAgentConfigDataAsset> GallerySandbagUnit;
-
-	/**
-	 * Runtime-only copy used by the gallery's raw VAT animation player. The copy
-	 * keeps source assets untouched while forcing a deterministic single layer.
-	 */
-	UPROPERTY(Transient)
-	TObjectPtr<UMassBattleAgentConfigDataAsset> PrimaryPreviewConfig;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMassBattleBPTaskAgentsChaseAttack> AttackTask;
@@ -235,11 +214,10 @@ private:
 	float FixedStageDiagnosticAccumulator = 0.0f;
 	float SandbagMotionPhase = 0.0f;
 	float DisplaySurfaceHeight = 24.0f;
-	int32 ResolveAttemptsRemaining = 0;
 	int32 ActivePrimaryTeam = 0;
 	int32 ActiveTargetTeam = 1;
 	bool bAutoRepeat = true;
-	bool bWaitingForUnitHere = false;
+	bool bPreviewRebuildScheduled = false;
 	bool bWaitingForCatalog = false;
 	bool bCommandLineScreenshotScheduled = false;
 	bool bBehaviorPreviewActive = false;

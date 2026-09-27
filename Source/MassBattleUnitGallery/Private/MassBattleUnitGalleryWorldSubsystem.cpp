@@ -94,7 +94,10 @@ void UMassBattleUnitGalleryWorldSubsystem::InitializeGallery()
 	}
 
 	PlayerController->bShowMouseCursor = true;
-	PlayerController->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
+	FInputModeGameAndUI GalleryInputMode;
+	GalleryInputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	GalleryInputMode.SetHideCursorDuringCapture(false);
+	PlayerController->SetInputMode(GalleryInputMode);
 	InitializeBatchFxRenderers(*World);
 
 	for (TActorIterator<AMassBattleUnitGalleryStage> It(World); It; ++It)

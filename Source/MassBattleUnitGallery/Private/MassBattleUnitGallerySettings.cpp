@@ -6,8 +6,11 @@ UMassBattleUnitGallerySettings::UMassBattleUnitGallerySettings()
 		TEXT("/Game"),
 		TEXT("/MassBattle")
 	};
+	ExcludedUnitPaths = {
+		TEXT("/Game/Unit/Actor/Army/Artillery/Soviet/MCPGenerated/Soviet_SU_152/Soviet_SU_152.Soviet_SU_152")
+	};
 	DefaultPrimaryUnit = TSoftObjectPtr<UMassBattleAgentConfigDataAsset>(FSoftObjectPath(
-		TEXT("/Game/Unit/Actor/Army/Soldier/Japan/MCPGenerated/Gen_JapanInfantry_Type99/AgentConfig_JapanInfantry_Type99.AgentConfig_JapanInfantry_Type99")));
+		TEXT("/Game/Unit/Actor/Army/Tank/Soviet/MCPGenerated/Soviet_T34_85_Model_1944/Soviet_T34_85_Model_1944.Soviet_T34_85_Model_1944")));
 	GallerySandbagUnit = TSoftObjectPtr<UMassBattleAgentConfigDataAsset>(FSoftObjectPath(
 		TEXT("/MassBattleUnitGallery/Units/AgentConfig_GalleryInvisibleSandbag.AgentConfig_GalleryInvisibleSandbag")));
 	GalleryWidgetClass = TSoftClassPtr<UMassBattleUnitGalleryWidget>(FSoftObjectPath(

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/DataTable.h"
 #include "MassBattleUnitGalleryTypes.generated.h"
 
 class UMassBattleAgentConfigDataAsset;
@@ -60,6 +61,20 @@ struct MASSBATTLEUNITGALLERY_API FMassBattleGalleryUnitEntry
 
 	UPROPERTY(BlueprintReadOnly, Category = "MassBattle Gallery")
 	FString GroupPath;
+	UPROPERTY(BlueprintReadOnly, Category = "MassBattle Gallery")
+	FName FactionId;
+
+	UPROPERTY(BlueprintReadOnly, Category = "MassBattle Gallery")
+	FText FactionName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "MassBattle Gallery")
+	FName TechnologyId;
+
+	UPROPERTY(BlueprintReadOnly, Category = "MassBattle Gallery")
+	FText TechnologyName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "MassBattle Gallery")
+	FName FamilyId;
 
 	UPROPERTY(BlueprintReadOnly, Category = "MassBattle Gallery")
 	TSoftObjectPtr<UMassBattleAgentConfigDataAsset> Unit;
@@ -93,5 +108,29 @@ MASSBATTLEUNITGALLERY_API FText GetMassBattleGalleryActionText(EMassBattleGaller
 MASSBATTLEUNITGALLERY_API FText GetMassBattleGalleryViewModeText(EMassBattleGalleryViewMode ViewMode);
 MASSBATTLEUNITGALLERY_API FText GetMassBattleGalleryBehaviorText(EMassBattleGalleryBehavior Behavior);
 MASSBATTLEUNITGALLERY_API FText GetMassBattleGalleryPlaybackModeText(EMassBattleGalleryPlaybackMode PlaybackMode);
-/** Uses an authored Name/DisplayName/UnitName property when one exists, otherwise the exact asset filename. */
+/** Uses the existing RTS unit protocol for player-facing names, with authored asset data as a fallback. */
 MASSBATTLEUNITGALLERY_API FText GetMassBattleGalleryUnitDisplayName(const UMassBattleAgentConfigDataAsset* Unit);
+
+USTRUCT(BlueprintType)
+struct MASSBATTLEUNITGALLERY_API FMassBattleGalleryTaxonomyRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "MassBattle Gallery")
+	FSoftObjectPath UnitPath;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "MassBattle Gallery")
+	FName FactionId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "MassBattle Gallery")
+	FText FactionName;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "MassBattle Gallery")
+	FName TechnologyId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "MassBattle Gallery")
+	FText TechnologyName;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "MassBattle Gallery")
+	FName FamilyId;
+};

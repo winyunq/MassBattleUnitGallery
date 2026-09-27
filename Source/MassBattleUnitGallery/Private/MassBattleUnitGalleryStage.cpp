@@ -28,8 +28,6 @@
 #include "Fragments/Trace.h"
 #include "Fragments/Transform.h"
 #include "FuncLibs/MassBattleFuncLib.h"
-#include "FuncLibs/MassBattleTagHelpers.h"
-#include "Kismet/GameplayStatics.h"
 #include "HAL/FileManager.h"
 #include "ImageUtils.h"
 #include "MassAPISubsystem.h"
@@ -39,7 +37,6 @@
 #include "MassBattleUnitGalleryPawn.h"
 #include "MassBattleUnitGallerySettings.h"
 #include "MassBattleUnitGallerySubsystem.h"
-#include "MassUnitInHere.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/ConfigCacheIni.h"
@@ -51,6 +48,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "UnrealClient.h"
 #include "Widgets/SViewport.h"
+#include "Subsystems/MassBattleSubsystem.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMassBattleUnitGallery, Log, All);
 
@@ -336,7 +334,7 @@ void AMassBattleUnitGalleryStage::BeginPlay()
 {
 	Super::BeginPlay();
 	// The gallery map may contain an authored Stage actor. Normalize its transform
-	// as well as dynamically spawned stages so the platform, UnitHere actor and
+	// as well as dynamically spawned stages so the platform and displayed entity
 	// displayed Mass Entity all share the same world-space origin contract.
 	SetActorLocationAndRotation(
 		FVector(0.0f, 0.0f, GetActorLocation().Z),
@@ -377,17 +375,12 @@ void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 		InitializeSelection();
 	}
 
-	if (bWaitingForUnitHere)
-	{
-		ResolveUnitHereEntities();
-	}
-	if (!bWaitingForUnitHere && SecondaryEntity.IsSet())
+	if (SecondaryEntity.IsSet())
 	{
 		UpdateSandbagMotion(DeltaSeconds);
 	}
 
-	if (!bWaitingForUnitHere
-		&& bBehaviorPreviewActive
+	if (bBehaviorPreviewActive
 		&& CurrentBehavior == EMassBattleGalleryBehavior::Attack
 		&& CurrentAction == EMassBattleGalleryAction::CombatAttack)
 	{
@@ -397,14 +390,14 @@ void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 			if (RepeatCountdown < 0.0f)
 			{
 				RepeatCountdown = GetDefault<UMassBattleUnitGallerySettings>()->RepeatDelay;
-				SetStatus(NSLOCTEXT("MassBattleUnitGallery", "RepeatWaiting", "沙袋单位已结束，准备通过 MassUnitInHere 重置攻击测试…"));
+				SetStatus(NSLOCTEXT("MassBattleUnitGallery", "RepeatWaiting", "沙袋单位已结束，准备重建攻击测试。"));
 			}
 			else
 			{
 				RepeatCountdown -= DeltaSeconds;
 				if (RepeatCountdown <= 0.0f)
 				{
-					BeginUnitHereRebuild(EMassBattleGalleryAction::CombatAttack);
+					RequestPreviewRebuild(EMassBattleGalleryAction::CombatAttack);
 				}
 			}
 		}
@@ -414,8 +407,7 @@ void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 		}
 	}
 
-	if (!bWaitingForUnitHere
-		&& bBehaviorPreviewActive
+	if (bBehaviorPreviewActive
 		&& CurrentBehavior != EMassBattleGalleryBehavior::Attack)
 	{
 		AdvanceBehaviorPreview();
@@ -431,7 +423,7 @@ void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 	}
 
 	if (FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics"))
-		&& !bWaitingForUnitHere)
+		)
 	{
 		FixedStageDiagnosticAccumulator += DeltaSeconds;
 		if (FixedStageDiagnosticAccumulator >= 2.0f)
@@ -614,6 +606,15 @@ void AMassBattleUnitGalleryStage::InitializeSelection()
 	bAutoRepeat = true;
 	SavedPrimaryPath = CatalogSubsystem->ResolveCatalogObjectPath(SavedPrimaryPath);
 	SavedSecondaryPath = CatalogSubsystem->ResolveCatalogObjectPath(SavedSecondaryPath);
+	
+	if (Settings->ExcludedUnitPaths.Contains(SavedPrimaryPath))
+	{
+		SavedPrimaryPath.Reset();
+	}
+	if (Settings->ExcludedUnitPaths.Contains(SavedSecondaryPath))
+	{
+		SavedSecondaryPath.Reset();
+	}
 	if (UMassBattleAgentConfigDataAsset* SavedPrimary = LoadUnitFromPath(SavedPrimaryPath))
 	{
 		PrimaryUnit = SavedPrimary;
@@ -712,7 +713,7 @@ void AMassBattleUnitGalleryStage::InitializeSelection()
 		? EMassBattleGalleryAction::CombatAttack
 		: EMassBattleGalleryAction::Idle;
 	UpdateTurntablePresentation();
-	BeginUnitHereRebuild(LastSelectedAction);
+	RequestPreviewRebuild(LastSelectedAction);
 }
 
 void AMassBattleUnitGalleryStage::SetPrimaryUnit(UMassBattleAgentConfigDataAsset* NewUnit)
@@ -732,7 +733,7 @@ void AMassBattleUnitGalleryStage::SetPrimaryUnit(UMassBattleAgentConfigDataAsset
 		SecondaryUnit = GallerySandbagUnit ? GallerySandbagUnit.Get() : NewUnit;
 	}
 	SaveSessionState();
-	BeginUnitHereRebuild(LastSelectedAction);
+	RequestPreviewRebuild(LastSelectedAction);
 }
 
 void AMassBattleUnitGalleryStage::SetSecondaryUnit(UMassBattleAgentConfigDataAsset* NewUnit)
@@ -744,7 +745,7 @@ void AMassBattleUnitGalleryStage::SetSecondaryUnit(UMassBattleAgentConfigDataAss
 	SecondaryUnit = NewUnit;
 	LaboratorySecondaryUnit = NewUnit;
 	SaveSessionState();
-	BeginUnitHereRebuild(LastSelectedAction);
+	RequestPreviewRebuild(LastSelectedAction);
 }
 
 void AMassBattleUnitGalleryStage::SwapUnits()
@@ -756,7 +757,7 @@ void AMassBattleUnitGalleryStage::SwapUnits()
 	Swap(PrimaryUnit, SecondaryUnit);
 	LaboratorySecondaryUnit = SecondaryUnit;
 	SaveSessionState();
-	BeginUnitHereRebuild(LastSelectedAction);
+	RequestPreviewRebuild(LastSelectedAction);
 }
 
 void AMassBattleUnitGalleryStage::SetViewMode(const EMassBattleGalleryViewMode NewViewMode)
@@ -779,7 +780,7 @@ void AMassBattleUnitGalleryStage::SetViewMode(const EMassBattleGalleryViewMode N
 		SecondaryUnit = LaboratorySecondaryUnit ? LaboratorySecondaryUnit : PrimaryUnit;
 	}
 	SaveSessionState();
-	BeginUnitHereRebuild(LastSelectedAction);
+	RequestPreviewRebuild(LastSelectedAction);
 }
 
 void AMassBattleUnitGalleryStage::PlayBehavior(
@@ -824,12 +825,12 @@ void AMassBattleUnitGalleryStage::PlayBehavior(
 		? EMassBattleGalleryAction::CombatAttack
 		: EMassBattleGalleryAction::Idle;
 	SaveSessionState();
-	BeginUnitHereRebuild(LastSelectedAction);
+	RequestPreviewRebuild(LastSelectedAction);
 }
 
 void AMassBattleUnitGalleryStage::RebuildStage()
 {
-	BeginUnitHereRebuild(LastSelectedAction);
+	RequestPreviewRebuild(LastSelectedAction);
 }
 
 void AMassBattleUnitGalleryStage::RunAction(const EMassBattleGalleryAction Action)
@@ -891,7 +892,28 @@ void AMassBattleUnitGalleryStage::ResetTurntable()
 	SaveSessionState();
 }
 
-void AMassBattleUnitGalleryStage::BeginUnitHereRebuild(const EMassBattleGalleryAction RequestedAction)
+void AMassBattleUnitGalleryStage::RequestPreviewRebuild(const EMassBattleGalleryAction RequestedAction)
+{
+	// A unit click changes the desired state; it is not a request to preserve an
+	// intermediate exhibit.  Hide and destroy the two current slots immediately,
+	// then let this frame's final selection create exactly one replacement pair.
+	LastSelectedAction = RequestedAction;
+	PendingAction = RequestedAction;
+	if (bPreviewRebuildScheduled)
+	{
+		return;
+	}
+
+	DestroyCurrentMassUnits();
+	bPreviewRebuildScheduled = true;
+	GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		bPreviewRebuildScheduled = false;
+		RebuildPreviewEntities(PendingAction);
+	}));
+}
+
+void AMassBattleUnitGalleryStage::RebuildPreviewEntities(const EMassBattleGalleryAction RequestedAction)
 {
 	LastSelectedAction = RequestedAction;
 	PendingAction = RequestedAction;
@@ -904,7 +926,6 @@ void AMassBattleUnitGalleryStage::BeginUnitHereRebuild(const EMassBattleGalleryA
 	// materialized at the authored Attack.Range anchor and moves continuously
 	// from there without an initial teleport.
 	SandbagMotionPhase = UE_HALF_PI;
-	bWaitingForUnitHere = false;
 	DestroyCurrentMassUnits();
 
 	if (!PrimaryUnit)
@@ -939,10 +960,8 @@ void AMassBattleUnitGalleryStage::BeginUnitHereRebuild(const EMassBattleGalleryA
 	const float PrimaryX = bCenteredGallery ? 0.0f : (SecondaryUnit ? -CurrentUnitDistance * 0.5f : 0.0f);
 	const float SecondaryX = bCenteredGallery ? CurrentUnitDistance : CurrentUnitDistance * 0.5f;
 	const FVector SurfaceOrigin = GetDisplaySurfaceOrigin();
-	// UnitHere treats the submitted Z as ground level and adds a flying unit's
-	// authored FlyHeight during spawn.  Keep the passive preview target at that
-	// same authored altitude; otherwise an aircraft at 256 uu aims every gun
-	// tracer diagonally down at a sandbag left on the stage deck.
+	// Keep the passive preview target at the displayed unit's authored flight
+	// height so an aircraft does not aim every tracer diagonally at the deck.
 	const float PrimaryFlightHeight = PrimaryUnit->Move.Z.bCanFly
 		? FMath::Max(0.0f, (PrimaryUnit->Move.Z.FlyHeight.X + PrimaryUnit->Move.Z.FlyHeight.Y) * 0.5f)
 		: 0.0f;
@@ -967,100 +986,60 @@ void AMassBattleUnitGalleryStage::BeginUnitHereRebuild(const EMassBattleGalleryA
 		ActiveTargetTeam = (ActivePrimaryTeam + 1) % 10;
 	}
 
-	UMassBattleAgentConfigDataAsset* PrimarySpawnConfig = PrimaryUnit;
-	if (bBehaviorPreviewActive && CurrentBehavior != EMassBattleGalleryBehavior::Attack
-		&& CurrentBehavior != EMassBattleGalleryBehavior::Hit)
-	{
-		if (UMassBattleAgentConfigDataAsset* PreviewConfig = PreparePrimaryPreviewConfig())
-		{
-			PrimarySpawnConfig = PreviewConfig;
-		}
-	}
-
-	const bool bPrimaryCreated = SubmitUnitHere(
-		PrimarySpawnConfig,
+	PrimaryEntity = SpawnPreviewEntity(
+		PrimaryUnit,
 		ActivePrimaryTeam,
 		0.0f,
 		PrimarySpawnLocation,
 		FRotator::ZeroRotator);
-	const bool bTargetCreated = !SecondaryUnit || SubmitUnitHere(
-		SecondaryUnit,
-		ActiveTargetTeam,
-		Settings->TrainingTargetHealth,
-		SecondarySpawnLocation,
-		FRotator(0.0f, 180.0f, 0.0f));
+	SecondaryEntity = SecondaryUnit
+		? SpawnPreviewEntity(
+			SecondaryUnit,
+			ActiveTargetTeam,
+			Settings->TrainingTargetHealth,
+			SecondarySpawnLocation,
+			FRotator(0.0f, 180.0f, 0.0f))
+		: FEntityHandle();
 
-	if (!bPrimaryCreated || !bTargetCreated)
+	if (!PrimaryEntity.IsSet() || (SecondaryUnit && !SecondaryEntity.IsSet()))
 	{
-		SetStatus(NSLOCTEXT("MassBattleUnitGallery", "UnitHereFailed", "MassUnitInHere 未能创建测试单位。"));
+		DestroyCurrentMassUnits();
+		SetStatus(NSLOCTEXT("MassBattleUnitGallery", "PreviewSpawnFailed", "未能创建图鉴展示单位。"));
 		OnStageChanged.Broadcast();
 		return;
 	}
 
-	ResolveAttemptsRemaining = FMath::Max(1, Settings->UnitHereResolveAttempts);
-	bWaitingForUnitHere = true;
-	SetStatus(FText::Format(
-		NSLOCTEXT("MassBattleUnitGallery", "WaitingForUnitHere", "MassUnitInHere 已提交：{0} / {1}，正在接入 MassBattleFrame 实体…"),
-		UnitName(PrimaryUnit), UnitName(SecondaryUnit)));
-	UpdateCameraFraming();
-	OnStageChanged.Broadcast();
-}
-
-UMassBattleAgentConfigDataAsset* AMassBattleUnitGalleryStage::PreparePrimaryPreviewConfig()
-{
-	if (!PrimaryUnit)
-	{
-		return nullptr;
-	}
-
-	if (!PrimaryPreviewConfig || PrimaryPreviewConfig->GetClass() != PrimaryUnit->GetClass())
-	{
-		PrimaryPreviewConfig = NewObject<UMassBattleAgentConfigDataAsset>(
-			this,
-			PrimaryUnit->GetClass(),
-			MakeUniqueObjectName(this, PrimaryUnit->GetClass(), TEXT("MassBattleGalleryPreviewConfig")),
-			RF_Transient);
-	}
-	if (!PrimaryPreviewConfig)
-	{
-		return nullptr;
-	}
-
-	UEngine::FCopyPropertiesForUnrelatedObjectsParams CopyParams;
-	CopyParams.bDoDelta = false;
-	CopyParams.bCopyDeprecatedProperties = true;
-	CopyParams.bNotifyObjectReplacement = false;
-	UEngine::CopyPropertiesForUnrelatedObjects(PrimaryUnit, PrimaryPreviewConfig, CopyParams);
-
-	// Raw gallery previews intentionally display one authored VAT record without
-	// locomotion/montage blending. This is a transient copy, so the selected
-	// AgentConfig and every ordinary MassBattleFrame spawn retain their LOD setup.
-	FLODsData& PreviewLODs = PrimaryPreviewConfig->LODShared.RenderLOD;
-	FLODData* LODEntries[] = {
-		&PreviewLODs.Data0,
-		&PreviewLODs.Data1,
-		&PreviewLODs.Data2,
-		&PreviewLODs.Data3,
-		&PreviewLODs.Data4
-	};
-	for (FLODData* LODEntry : LODEntries)
-	{
-		LODEntry->AnimBlendLevel = 1;
-	}
-	return PrimaryPreviewConfig;
+	FinishPreviewRebuild();
 }
 
 void AMassBattleUnitGalleryStage::DestroyCurrentMassUnits()
 {
-	if (UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this))
+	UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this);
+	UMassBattleSubsystem* MassBattle = UMassBattleSubsystem::GetPtr(this);
+	if (MassAPI && MassBattle)
 	{
 		if (MassAPI->IsValid(SecondaryEntity))
 		{
-			MassAPI->DestroyEntity(SecondaryEntity);
+			// Mass deletion is applied by its next processing pass. Hide this
+			// gallery-owned slot immediately so rapid selection changes never show
+			// the outgoing target alongside the newly spawned preview.
+			if (FVisualize* Visualize = MassAPI->GetFragmentPtr<FVisualize>(SecondaryEntity))
+			{
+				Visualize->bEnable = false;
+			}
+			MassAPI->SetFlag(SecondaryEntity, static_cast<EEntityFlags>(EBattleFlags::PendingDestroy));
+			MassBattle->EntitiesToDestroyQueue.GetThreadBuffer().Emplace(
+				SecondaryEntity, MassBattle->FindUIDByEntity(SecondaryEntity));
 		}
 		if (MassAPI->IsValid(PrimaryEntity))
 		{
-			MassAPI->DestroyEntity(PrimaryEntity);
+			if (FVisualize* Visualize = MassAPI->GetFragmentPtr<FVisualize>(PrimaryEntity))
+			{
+				Visualize->bEnable = false;
+			}
+			MassAPI->SetFlag(PrimaryEntity, static_cast<EEntityFlags>(EBattleFlags::PendingDestroy));
+			MassBattle->EntitiesToDestroyQueue.GetThreadBuffer().Emplace(
+				PrimaryEntity, MassBattle->FindUIDByEntity(PrimaryEntity));
 		}
 	}
 
@@ -1072,128 +1051,56 @@ void AMassBattleUnitGalleryStage::DestroyCurrentMassUnits()
 	bAttackVariantPrimed = false;
 }
 
-bool AMassBattleUnitGalleryStage::SubmitUnitHere(
+FEntityHandle AMassBattleUnitGalleryStage::SpawnPreviewEntity(
 	UMassBattleAgentConfigDataAsset* Unit,
 	const int32 Team,
 	const float HealthOverride,
 	const FVector& Location,
-	const FRotator& Rotation) const
+	const FRotator& Rotation)
 {
-	UWorld* World = GetWorld();
-	if (!World || !Unit)
-	{
-		return false;
-	}
-
-	const FTransform SpawnTransform(Rotation, Location);
-	AMassUnitInHere* UnitHere = World->SpawnActorDeferred<AMassUnitInHere>(
-		AMassUnitInHere::StaticClass(),
-		SpawnTransform,
-		const_cast<AMassBattleUnitGalleryStage*>(this),
-		nullptr,
-		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-	if (!UnitHere)
-	{
-		return false;
-	}
-
-	UnitHere->bSpawnEnabled = true;
-	UnitHere->AgentConfig = Unit;
-	UnitHere->Quantity = 1;
-	UnitHere->Team = Team;
-	UnitHere->HealthOverride = HealthOverride;
-	UnitHere->SpawnSpacing = 1.0f;
-	UGameplayStatics::FinishSpawningActor(UnitHere, SpawnTransform);
-	return true;
-}
-
-void AMassBattleUnitGalleryStage::ResolveUnitHereEntities()
-{
-	if (!PrimaryEntity.IsSet())
-	{
-		PrimaryEntity = FindUnitHereEntity(
-			ActivePrimaryTeam,
-			PrimarySpawnLocation,
-			PrimaryUnit,
-			FEntityHandle());
-	}
-	if (SecondaryUnit && !SecondaryEntity.IsSet())
-	{
-		SecondaryEntity = FindUnitHereEntity(
-			ActiveTargetTeam,
-			SecondarySpawnLocation,
-			SecondaryUnit,
-			PrimaryEntity);
-	}
-	if (PrimaryEntity.IsSet() && SecondaryEntity.IsSet() && PrimaryEntity == SecondaryEntity)
-	{
-		// Both slots can use the same AgentConfig and team. Never allow an
-		// overlapping search radius to alias the two logical roles to one entity.
-		SecondaryEntity = FEntityHandle();
-	}
-
-	if (PrimaryEntity.IsSet() && (!SecondaryUnit || SecondaryEntity.IsSet()))
-	{
-		FinishUnitHereRebuild();
-		return;
-	}
-
-	--ResolveAttemptsRemaining;
-	if (ResolveAttemptsRemaining <= 0)
-	{
-		bWaitingForUnitHere = false;
-		SetStatus(NSLOCTEXT("MassBattleUnitGallery", "ResolveTimeout", "MassUnitInHere 已执行，但未能在 MassBattleFrame 空间索引中定位测试实体。"));
-		OnStageChanged.Broadcast();
-	}
-}
-
-FEntityHandle AMassBattleUnitGalleryStage::FindUnitHereEntity(
-	const int32 Team,
-	const FVector& SlotLocation,
-	const UMassBattleAgentConfigDataAsset* Unit,
-	const FEntityHandle& ExcludedEntity) const
-{
-	const float ColliderRadius = Unit ? Unit->Collider.Radius * FMath::Max(0.01f, Unit->Scaling.Scale) : 100.0f;
-	const float SearchRadius = FMath::Clamp(ColliderRadius * 4.0f, 250.0f, 2500.0f);
-	bool bHit = false;
-	TArray<FTraceResult> Results;
-	UMassBattleFuncLib::SphereTraceForAgents(this, bHit, Results, -1, SlotLocation, SearchRadius);
-	if (!bHit)
+	if (!Unit)
 	{
 		return FEntityHandle();
 	}
 
-	FEntityHandle Closest;
-	float ClosestDistSq = TNumericLimits<float>::Max();
-	for (const FTraceResult& Result : Results)
+	FAgentSpawnRectangleShapeData Shape;
+	Shape.Region = FVector2D::ZeroVector;
+	const TArray<FEntityHandle> Spawned = UMassBattleFuncLib::SpawnAgentsByConfigRectangular(
+		this,
+		Unit,
+		1,
+		Team,
+		Location,
+		Shape,
+		FVector2D::ZeroVector,
+		EInitialRotation::CustomRotation,
+		Rotation);
+	if (Spawned.IsEmpty())
 	{
-		if (ExcludedEntity.IsSet() && Result.Entity == ExcludedEntity)
-		{
-			continue;
-		}
-		if (!UMassBattleTagHelpers::HasEntityTeamTagByIndex(this, Team, Result.Entity))
-		{
-			continue;
-		}
+		return FEntityHandle();
+	}
 
-		const float DistSq = FVector::DistSquared(Result.EntityLocation, SlotLocation);
-		if (DistSq < ClosestDistSq)
+	const FEntityHandle Entity = Spawned[0];
+	if (HealthOverride > 0.0f)
+	{
+		if (UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this))
 		{
-			ClosestDistSq = DistSq;
-			Closest = Result.Entity;
+			if (FHealth* Health = MassAPI->GetFragmentPtr<FHealth>(Entity))
+			{
+				Health->Maximum = HealthOverride;
+				Health->Current = HealthOverride;
+			}
 		}
 	}
-	return Closest;
+	return Entity;
 }
 
-void AMassBattleUnitGalleryStage::FinishUnitHereRebuild()
+void AMassBattleUnitGalleryStage::FinishPreviewRebuild()
 {
-	bWaitingForUnitHere = false;
 	CurrentAction = PendingAction;
 	AnchorPrimaryEntityAtWorldOrigin();
 	ApplyPassiveSandbagPolicy();
-	// UnitHere has already applied the passive target's own ground/capsule
-	// offset. Snap it to the gallery-owned airborne anchor before activating an
+	// Snap the target to its gallery-owned airborne anchor before activating an
 	// attack task so even the first burst uses the level flight line.
 	UpdateSandbagMotion(0.0f);
 	if (FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics")))
@@ -1218,7 +1125,7 @@ void AMassBattleUnitGalleryStage::FinishUnitHereRebuild()
 		}
 	}
 	SetStatus(FText::Format(
-		NSLOCTEXT("MassBattleUnitGallery", "UnitHereReady", "MassBattleFrame 就绪：{0} → {1}，MassUnitInHere 间距 {2} uu。"),
+		NSLOCTEXT("MassBattleUnitGallery", "PreviewReady", "MassBattleFrame 图鉴就绪：{0} → {1}，间距 {2} uu。"),
 		UnitName(PrimaryUnit),
 		UnitName(SecondaryUnit),
 		FText::AsNumber(FMath::RoundToInt(CurrentUnitDistance))));
@@ -1578,13 +1485,14 @@ void AMassBattleUnitGalleryStage::StartCombatAttack()
 
 	TArray<FEntityHandle> Attackers;
 	Attackers.Add(PrimaryEntity);
+	FMBMoveFailCondition FailConditions;
+	FailConditions.StuckTimeLimit = 0.0f;
 	AttackTask = UMassBattleBPTaskAgentsChaseAttack::AgentsChaseAttack(
 		this,
 		Attackers,
 		SecondaryEntity,
 		false,
-		0.0f,
-		0.0f,
+		FailConditions,
 		FAgentTaskVisualizationConfig());
 	if (AttackTask)
 	{
@@ -1763,7 +1671,7 @@ void AMassBattleUnitGalleryStage::PlayCurrentBehaviorVariant()
 	}
 	if (Animating->PreviousAnimState == EAnimState::Dirty)
 	{
-		// A newly materialized UnitHere entity needs its first native render-state
+		// A newly created preview entity needs its first native render-state
 		// update before an override montage can be retained. This waits on that
 		// state transition rather than on elapsed time.
 		bPendingBehaviorStart = true;
@@ -1899,7 +1807,7 @@ void AMassBattleUnitGalleryStage::UpdateCameraFraming() const
 
 void AMassBattleUnitGalleryStage::UpdateRuntimeStatus()
 {
-	if (bWaitingForUnitHere || CurrentAction != EMassBattleGalleryAction::CombatAttack || !IsEntityAlive(SecondaryEntity))
+	if (CurrentAction != EMassBattleGalleryAction::CombatAttack || !IsEntityAlive(SecondaryEntity))
 	{
 		return;
 	}

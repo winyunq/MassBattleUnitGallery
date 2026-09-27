@@ -67,6 +67,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "MassBattle Gallery")
 	void SetStage(AMassBattleUnitGalleryStage* InStage);
 
+
+	const TArray<TPair<FName, FText>>& GetFactionDirectoryOptions() const;
+
+	TArray<TPair<FName, FText>> GetTechnologyCategoryOptions() const;
+
+	void AddDirectoryButton(UScrollBox* Parent, const int32 CatalogIndex, const FText& Label, const bool bSelected);
+
+	void RebuildTechnologyDirectory();
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
@@ -182,6 +190,9 @@ private:
 
 	FString SearchString;
 	FString DirectoryFilterString;
+	FName SelectedFactionId = NAME_None;
+	FName SelectedTechnologyId = NAME_None;
 	bool bRefreshingDirectoryOptions = false;
+	bool bDirectoryButtonsInitialized = false;
 	EMassBattleGalleryBrowserMode BrowserMode = EMassBattleGalleryBrowserMode::PrimaryUnit;
 };

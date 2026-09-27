@@ -21,8 +21,8 @@ public class MassBattleUnitGallery : ModuleRules
 			"MassCore",
 			"MassAPI",
 			"MassBattle",
-			"MassBattleSingleTurretRuntime",
-			"LandmarkSystem"
+			"RTSInputSystem",
+			"MassBattleSingleTurretRuntime"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new[]

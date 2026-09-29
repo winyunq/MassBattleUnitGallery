@@ -1949,7 +1949,7 @@ FVector AMassBattleUnitGalleryStage::GetStageFocusLocation() const
 {
 	if (ViewMode == EMassBattleGalleryViewMode::Gallery)
 	{
-		return FVector::ZeroVector;
+		return GetDisplaySurfaceOrigin();
 	}
 	if (ReferenceSkeletalMeshActor)
 	{

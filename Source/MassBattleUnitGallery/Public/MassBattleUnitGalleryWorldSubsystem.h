@@ -23,14 +23,14 @@ private:
 	void InitializeGallery();
 	void InitializeBatchFxRenderers(UWorld& World);
 
-	UPROPERTY(Transient)
-	TObjectPtr<AMassBattleUnitGalleryStage> Stage;
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "MassBattle Gallery", meta = (AllowPrivateAccess = "true"))
+		TObjectPtr<AMassBattleUnitGalleryStage> Stage;
 
-	UPROPERTY(Transient)
-	TObjectPtr<AMassBattleUnitGalleryPawn> GalleryPawn;
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "MassBattle Gallery", meta = (AllowPrivateAccess = "true"))
+		TObjectPtr<AMassBattleUnitGalleryPawn> GalleryPawn;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UMassBattleUnitGalleryWidget> GalleryWidget;
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "MassBattle Gallery", meta = (AllowPrivateAccess = "true"))
+		TObjectPtr<UMassBattleUnitGalleryWidget> GalleryWidget;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<AActor>> SpawnedBatchFxRenderers;

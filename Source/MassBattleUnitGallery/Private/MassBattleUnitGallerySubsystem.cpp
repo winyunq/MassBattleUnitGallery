@@ -7,6 +7,8 @@
 #include "Misc/Parse.h"
 #include "Modules/ModuleManager.h"
 #include "RTSInputPanelSettings.h"
+#include "Internationalization/StringTable.h"
+#include "Internationalization/StringTableCore.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMassBattleUnitGalleryCatalog, Log, All);
 
@@ -100,7 +102,10 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 	}
 
 	Catalog.Reset();
-	CatalogPathAliases.Reset();
+	CatalogPathAliases.Reset( );
+	
+		const UStringTable* UnitTexts = LoadObject<UStringTable>(nullptr,
+			TEXT("/Game/UI/HeadUpDisplay/UnitGallery/ST_UnitDescriptions.ST_UnitDescriptions") );
 
 	const UMassBattleUnitGallerySettings* Settings = GetDefault<UMassBattleUnitGallerySettings>();
 		const TMap<FName, FName> GalleryTaxonomyByTypeKey = {
@@ -254,14 +259,22 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 
 		FMassBattleGalleryUnitEntry& Entry = Catalog.AddDefaulted_GetRef();
 		Entry.DisplayName = GetMassBattleGalleryUnitDisplayName(Unit);
-		Entry.ObjectPath = Asset.GetObjectPathString();
+		 const FString NameKey = TEXT("Name.") + Unit->GetName();
+				if (UnitTexts && UnitTexts->GetStringTable()->FindEntry(FTextKey(NameKey)).IsValid())
+				{
+					Entry.DisplayName = FText::FromStringTable(UnitTexts->GetStringTableId(), NameKey);
+				} Entry.ObjectPath = Asset.GetObjectPathString();
 		// The browser is a player-facing catalog, not an asset browser.  Only a
 		// faction is a useful directory distinction; all implementation folders
 		// collapse into the single generic-unit directory.
 		Entry.GroupPath = GetCatalogDirectory(Entry.ObjectPath);
 		Entry.FactionId = FName(*Entry.GroupPath);
 		Entry.FactionName = FText::FromString(Entry.GroupPath);
-		const FRTSMassUnitTypeProtocol* UnitProtocol = RTSUnitTypeProtocol::FindByNetworkKeyOrSubType(
+		 const FString FactionKey = TEXT("Faction.") + Entry.GroupPath;
+				if (UnitTexts && UnitTexts->GetStringTable()->FindEntry(FTextKey(FactionKey)).IsValid())
+				{
+					Entry.FactionName = FText::FromStringTable(UnitTexts->GetStringTableId(), FactionKey);
+				} const FRTSMassUnitTypeProtocol* UnitProtocol = RTSUnitTypeProtocol::FindByNetworkKeyOrSubType(
 			RTSUnitTypeProtocol::GetSettings(),
 			FName(*Entry.ObjectPath),
 			Unit->SubType.Index);

@@ -15,7 +15,7 @@ public:
 	virtual void Deinitialize() override;
 
 	UFUNCTION(BlueprintCallable, Category = "MassBattle Gallery")
-	void RefreshCatalog(bool bForce = false);
+		void RefreshCatalog(const bool bForce = false);
 
 	UFUNCTION(BlueprintPure, Category = "MassBattle Gallery")
 	const TArray<FMassBattleGalleryUnitEntry>& GetCatalog() const { return Catalog; }

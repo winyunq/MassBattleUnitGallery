@@ -1224,7 +1224,10 @@ void UMassBattleUnitGalleryWidget::RefreshDetails()
 	const UMassBattleAgentConfigDataAsset* Primary = Stage ? Stage->GetPrimaryUnit() : nullptr;
 	const UMassBattleAgentConfigDataAsset* Secondary = Stage ? Stage->GetSecondaryUnit() : nullptr;
 	const bool bGalleryView = Stage && Stage->GetViewMode() == EMassBattleGalleryViewMode::Gallery;
-	FText PrimaryGalleryName = ReadableUnitName(Primary);
+	FText PrimaryGalleryName = ReadableUnitName(Primary) ;
+		const UStringTable* UnitTexts = LoadObject<UStringTable>(nullptr,
+			TEXT("/Game/UI/HeadUpDisplay/UnitGallery/ST_UnitDescriptions.ST_UnitDescriptions"));
+		FString PrimaryCategoryKey ;
 	FText PrimaryCategoryName;
 	FText PrimaryVariantName;
 	bool bFactionNameOverride = false;
@@ -1247,14 +1250,18 @@ void UMassBattleUnitGalleryWidget::RefreshDetails()
 				}
 				if (!FamilyName.IsEmpty() && !FamilyName.StartsWith(TEXT("RTS.UnitClass.")))
 				{
-					PrimaryCategoryName = FText::FromString(FamilyName);
+					 PrimaryCategoryKey = FamilyName;
+										const FString CategoryKey = TEXT("Category.") + FamilyName; PrimaryCategoryName =  UnitTexts && UnitTexts->GetStringTable()->FindEntry(FTextKey(CategoryKey)).IsValid()
+											? FText::FromStringTable(UnitTexts->GetStringTableId(), CategoryKey)
+											: FText::FromString(FamilyName);
 					PrimaryVariantName = Entry.FactionId == FName(TEXT("通用单位"))
 						? FText::GetEmpty()
 						: Entry.DisplayName;
-					bFactionNameOverride = !SelectedFactionId.IsNone()
+					 const FString NameKey = TEXT("Name.") + Primary->GetName();
+										const bool bAuthoredModelName = UnitTexts && UnitTexts->GetStringTable()->FindEntry(FTextKey(NameKey)).IsValid(); bFactionNameOverride =  bAuthoredModelName || ( !SelectedFactionId.IsNone()
 						&& SelectedFactionId != FName(TEXT("通用单位"))
 						&& Entry.FactionId == SelectedFactionId
-						&& !Entry.DisplayName.IsEmpty();
+						&& !Entry.DisplayName.IsEmpty( ) );
 					PrimaryGalleryName = bFactionNameOverride ? Entry.DisplayName : PrimaryCategoryName;
 				}
 			}
@@ -1285,9 +1292,12 @@ void UMassBattleUnitGalleryWidget::RefreshDetails()
 		if (const UStringTable* Descriptions = LoadObject<UStringTable>(nullptr,
 			TEXT("/Game/UI/HeadUpDisplay/UnitGallery/ST_UnitDescriptions.ST_UnitDescriptions")))
 		{
-			const FString DescriptionKey = PrimaryCategoryName.IsEmpty()
-				? PrimaryGalleryName.ToString() : PrimaryCategoryName.ToString();
-			if (Descriptions->GetStringTable()->FindEntry(FTextKey(DescriptionKey)).IsValid())
+			 FString DescriptionKey = TEXT("Description.") + Primary->GetName();
+						if (!Descriptions->GetStringTable()->FindEntry(FTextKey(DescriptionKey)).IsValid())
+						{
+							DescriptionKey = PrimaryCategoryKey.IsEmpty()
+				? PrimaryGalleryName.ToString() : PrimaryCategoryKey;
+			 } if (Descriptions->GetStringTable()->FindEntry(FTextKey(DescriptionKey)).IsValid())
 			{
 				UnitStats = FText::Format(
 					NSLOCTEXT("MassBattleUnitGallery", "UnitDescriptionAndStats", "{1}\n\n<Header>装备简介</>\n{0}"),

@@ -980,7 +980,7 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 			            const FText CategoryLabel = bHasLocalizedCategory
 			                ? FText::FromStringTable(UnitTexts->GetStringTableId(), CategoryKey)
 			                : FText::FromString(EntryFamilyName);
-			            const FText TechnologyLineLabel =  bHasLocalizedCategory || Entry.TechnologyName.IsEmpty()
+			            const FText TechnologyLineLabel = Entry.TechnologyName.IsEmpty()
 				? CategoryLabel
 				: Entry.TechnologyName;
 			const FString TechnologyLineName = TechnologyLineLabel.ToString();
@@ -1098,8 +1098,9 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 		if (UTextBlock* FamilyHeader = Cast<UTextBlock>(
 			WidgetTree->FindWidget(TEXT("SameFamilyButtonLabel"))))
 		{
-			FamilyHeader->SetText(FText::FromString(
-				FString::Printf(TEXT("同类 · %d"), SameFamilyCount)));
+			FamilyHeader->SetText(FText::Format(
+							NSLOCTEXT("MassBattleUnitGallery", "SameFamilyCount", "同类 · {0}"),
+							FText::AsNumber(SameFamilyCount)));
 		}
 		if (SelectionModeText)
 		{

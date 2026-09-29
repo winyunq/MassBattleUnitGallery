@@ -8,7 +8,7 @@
 | `GIT_BACKUP.md` | 备份清单 | 记录本次源码及外部依赖 |
 | `Source/MassBattleUnitGallery/Private/MassBattleUnitGallerySubsystem.cpp` | 既有目录和型号文本入口 | 从共用字符串表读取各皮肤的本地化名称 |
 | `Source/MassBattleUnitGallery/Public/MassBattleUnitGallerySubsystem.h` | 目录公共声明 | 与已有实现配对，重建模块所需 |
-| `Source/MassBattleUnitGallery/Private/MassBattleUnitGalleryWidget.cpp` | 既有详情展示逻辑 | 本地化类别、具体型号及各皮肤的说明 |
+| `Source/MassBattleUnitGallery/Private/MassBattleUnitGalleryWidget.cpp` | 既有目录及详情展示逻辑 | 本地化目录分类、具体型号及各皮肤的说明 |
 | `Source/MassBattleUnitGallery/Public/MassBattleUnitGalleryWorldSubsystem.h` | 图鉴实例引用 | 将已有 Stage、Pawn、Widget 引用开放为只读，供视频脚本直接复用 |
 
 其余既有模块源文件、插件描述及既有界面程序资产仍由原索引保留。本次仅提交表中明确维护的文件，不包含其他任务变更。

@@ -823,7 +823,9 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 	{
 		return;
 	}
-	CatalogSubsystem->RefreshCatalog();
+	CatalogSubsystem->RefreshCatalog( );
+	    const UStringTable* UnitTexts = LoadObject<UStringTable>(nullptr,
+	        TEXT("/Game/UI/HeadUpDisplay/UnitGallery/ST_UnitDescriptions.ST_UnitDescriptions") );
 	UnitScroll->ClearChildren();
 	if (!bDirectoryButtonsInitialized)
 		{
@@ -972,8 +974,14 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 			++SkinVariantCount;
 		}
 		
-			const FText TechnologyLineLabel = Entry.TechnologyName.IsEmpty()
-				? FText::FromString(EntryFamilyName)
+			const  FString CategoryKey = TEXT("Category.") + EntryFamilyName;
+			            const bool bHasLocalizedCategory = UnitTexts
+			                && UnitTexts->GetStringTable()->FindEntry(FTextKey(CategoryKey)).IsValid();
+			            const FText CategoryLabel = bHasLocalizedCategory
+			                ? FText::FromStringTable(UnitTexts->GetStringTableId(), CategoryKey)
+			                : FText::FromString(EntryFamilyName);
+			            const FText TechnologyLineLabel =  bHasLocalizedCategory || Entry.TechnologyName.IsEmpty()
+				? CategoryLabel
 				: Entry.TechnologyName;
 			const FString TechnologyLineName = TechnologyLineLabel.ToString();
 			if (!AddedTechnologyLineNames.Contains(TechnologyLineName))
@@ -1000,7 +1008,7 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 					}
 					AddedFamilyNames.Add(UnitGroupId);
 					FString ModelLabel = bHasGenericCategory
-						? EntryFamilyName
+						? CategoryLabel.ToString()
 						: Entry.DisplayName.ToString();
 					if (!bHasGenericCategory && SelectedFactionId.IsNone())
 					{

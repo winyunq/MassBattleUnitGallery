@@ -1947,6 +1947,10 @@ bool AMassBattleUnitGalleryStage::IsEntityAlive(const FEntityHandle& Entity) con
 
 FVector AMassBattleUnitGalleryStage::GetStageFocusLocation() const
 {
+	if (ViewMode == EMassBattleGalleryViewMode::Gallery)
+	{
+		return FVector::ZeroVector;
+	}
 	if (ReferenceSkeletalMeshActor)
 	{
 		const FBox Bounds = ReferenceSkeletalMeshActor->GetComponentsBoundingBox(true);

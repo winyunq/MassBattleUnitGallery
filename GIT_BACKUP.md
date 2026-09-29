@@ -10,6 +10,7 @@
 | `Source/MassBattleUnitGallery/Public/MassBattleUnitGallerySubsystem.h` | 目录公共声明 | 与已有实现配对，重建模块所需 |
 | `Source/MassBattleUnitGallery/Private/MassBattleUnitGalleryWidget.cpp` | 既有目录及详情展示逻辑 | 本地化目录分类、具体型号及各皮肤的说明 |
 | `Source/MassBattleUnitGallery/Public/MassBattleUnitGalleryWorldSubsystem.h` | 图鉴实例引用 | 将已有 Stage、Pawn、Widget 引用开放为只读，供视频脚本直接复用 |
+| `Source/MassBattleUnitGallery/Private/MassBattleUnitGalleryStage.cpp` | 图鉴镜头旋转中心 | 图鉴模式通过原镜头取景入口固定绕世界坐标 (0, 0, 0) 旋转，避免中心高度随单位改变 |
 
 其余既有模块源文件、插件描述及既有界面程序资产仍由原索引保留。本次仅提交表中明确维护的文件，不包含其他任务变更。
 

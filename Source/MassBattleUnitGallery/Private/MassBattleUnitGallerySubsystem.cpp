@@ -109,7 +109,9 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 
 	const UMassBattleUnitGallerySettings* Settings = GetDefault<UMassBattleUnitGallerySettings>();
 		const TMap<FName, FName> GalleryTaxonomyByTypeKey = {
-				{ FName(TEXT("Mass.Common.Armor.Common_Tank_TwinMachineGun_Handpainted")), FName(TEXT("机枪坦克")) },
+				{ FName(TEXT("Mass.China.Structure.Defense.MachineGunBunker")), FName(TEXT("机枪碉堡")) },
+								{ FName(TEXT("Mass.China.Structure.Defense.AntiTankBunker")), FName(TEXT("反坦克碉堡")) },
+								{ FName(TEXT("Mass.Common.Armor.Common_Tank_TwinMachineGun_Handpainted")), FName(TEXT("机枪坦克")) },
 				{ FName(TEXT("Mass.Common.Armor.Common_Tank_EarlyModel_Handpainted")), FName(TEXT("早期中型坦克")) },
 				{ FName(TEXT("Mass.Common.Armor.Common_Tank_ImprovedModel_Handpainted")), FName(TEXT("改进中型坦克")) },
 				{ FName(TEXT("Mass.Common.Armor.Common_Tank_AdvancedModel_Handpainted")), FName(TEXT("先进中型坦克")) },
@@ -572,6 +574,12 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 		if (FamilyCompare != 0)
 		{
 			return FamilyCompare < 0;
+		}
+		const bool bASkin = A.ObjectPath.Contains(TEXT("/Skins/"), ESearchCase::IgnoreCase);
+		const bool bBSkin = B.ObjectPath.Contains(TEXT("/Skins/"), ESearchCase::IgnoreCase);
+		if (bASkin != bBSkin)
+		{
+			return !bASkin;
 		}
 		const bool bAGeneric = A.FactionId == FName(TEXT("通用单位"));
 		const bool bBGeneric = B.FactionId == FName(TEXT("通用单位"));

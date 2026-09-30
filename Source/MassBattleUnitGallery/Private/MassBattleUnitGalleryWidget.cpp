@@ -939,7 +939,9 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 				++SameFamilyCount;
 			}
 		}
-		if (!SelectedFactionId.IsNone() && Entry.FactionId != SelectedFactionId)
+		if (!SelectedFactionId.IsNone() && Entry.FactionId != SelectedFactionId
+			&& !(Entry.FactionId == FName(TEXT("通用单位"))
+				&& !Entry.ObjectPath.Contains(TEXT("/Skins/"), ESearchCase::IgnoreCase)))
 		{
 			continue;
 		}

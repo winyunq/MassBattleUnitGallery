@@ -1298,6 +1298,20 @@ void UMassBattleUnitGalleryWidget::RefreshDetails()
 			FText::AsNumber(Primary->Attack.Range / 16.0f, &NumberFormat),
 			FText::AsNumber(Primary->Attack.DurationPerRound + Primary->Attack.CoolDown, &NumberFormat),
 			FText::AsNumber(Primary->Move.XY.MoveSpeed / 16.0f, &NumberFormat));
+		if (UnitTexts)
+		{
+			const FString ArmorKey = TEXT("Armor.") + Primary->GetName();
+			const FString ArmorLabelKey = TEXT("Stat.Armor");
+			if (UnitTexts->GetStringTable()->FindEntry(FTextKey(ArmorKey)).IsValid()
+				&& UnitTexts->GetStringTable()->FindEntry(FTextKey(ArmorLabelKey)).IsValid())
+			{
+				UnitStats = FText::Format(
+					NSLOCTEXT("MassBattleUnitGallery", "UnitStatsWithArmor", "{0}\n{1}  <Variable>{2}</> mm"),
+					UnitStats,
+					FText::FromStringTable(UnitTexts->GetStringTableId(), ArmorLabelKey),
+					FText::FromStringTable(UnitTexts->GetStringTableId(), ArmorKey));
+			}
+		}
 		if (const UStringTable* Descriptions = LoadObject<UStringTable>(nullptr,
 			TEXT("/Game/UI/HeadUpDisplay/UnitGallery/ST_UnitDescriptions.ST_UnitDescriptions")))
 		{

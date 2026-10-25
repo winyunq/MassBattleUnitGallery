@@ -1063,11 +1063,22 @@ FEntityHandle AMassBattleUnitGalleryStage::SpawnPreviewEntity(
 		return FEntityHandle();
 	}
 
+	UMassBattleAgentConfigDataAsset* SpawnUnit = Unit;
+	if (Unit == PrimaryUnit && bBehaviorPreviewActive)
+	{
+		if (const FAnimData* BehaviorData = GetBehaviorAnimData(CurrentBehavior))
+		{
+			SpawnUnit = DuplicateObject<UMassBattleAgentConfigDataAsset>(
+				Unit, this, MakeUniqueObjectName(this, Unit->GetClass(), Unit->GetFName()));
+			SpawnUnit->SetFlags(RF_Transient);
+			SpawnUnit->AnimShared.AnimData.OtherAnimData = *BehaviorData;
+		}
+	}
 	FAgentSpawnRectangleShapeData Shape;
 	Shape.Region = FVector2D::ZeroVector;
 	const TArray<FEntityHandle> Spawned = UMassBattleFuncLib::SpawnAgentsByConfigRectangular(
 		this,
-		Unit,
+		SpawnUnit,
 		1,
 		Team,
 		Location,
@@ -1681,11 +1692,7 @@ void AMassBattleUnitGalleryStage::PlayCurrentBehaviorVariant()
 	// The raw-record player belongs to this gallery plugin. MassBattleFrame still
 	// owns frame advancement and the Montage end transition, but its public API and
 	// runtime fragments remain unchanged.
-	if (!GalleryAnimation::PlayAnimationData(this, PrimaryEntity, AnimData, 1.0f, false))
-	{
-		bPendingBehaviorStart = true;
-		return;
-	}
+	UMassBattleFuncLib::PlayMontage(this, PrimaryEntity, CurrentBehaviorSlot, 1.0f, false);
 	bAwaitingBehaviorCompletion = true;
 
 	const int32 VariantOrdinal = FMath::Max(0, CurrentBehaviorSlots.IndexOfByKey(CurrentBehaviorSlot)) + 1;

@@ -5,14 +5,12 @@
 #include "Internationalization/Internationalization.h"
 #include "RTSInputPanelSettings.h"
 #include "UObject/UnrealType.h"
+#include "Internationalization/StringTable.h"
+#include "Internationalization/StringTableCore.h"
 
 namespace
 {
-	bool IsChineseLanguage()
-	{
-		const TSharedPtr<FCulture> Culture = FInternationalization::Get().GetCurrentLanguage();
-		return Culture.IsValid() && Culture->GetTwoLetterISOLanguageName().Equals(TEXT("zh"), ESearchCase::IgnoreCase);
-	}
+	
 
 	FString MakeEnglishUnitName(FString Value)
 	{
@@ -148,17 +146,22 @@ FText GetMassBattleGalleryUnitDisplayName(const UMassBattleAgentConfigDataAsset*
 	{
 		return FText::GetEmpty();
 	}
-
+	const UStringTable* UnitTexts = LoadObject<UStringTable>(nullptr,
+		TEXT("/Game/UI/HeadUpDisplay/UnitGallery/ST_UnitDescriptions.ST_UnitDescriptions"));
+	const auto LocalizeName = [UnitTexts](const FString& SourceName)
+	{
+		const FString NameKey = TEXT("Category.") + SourceName;
+		if (UnitTexts && UnitTexts->GetStringTable()->FindEntry(FTextKey(NameKey)).IsValid())
+		{
+			return FText::FromStringTable(UnitTexts->GetStringTableId(), NameKey);
+		}
+		return FText::AsLocalizable_Advanced(TEXT("ST_UnitDescriptions"), NameKey, *SourceName);
+	};
 	const FRTSMassUnitTypeProtocol* Protocol = FindUnitProtocol(Unit);
-	if (IsChineseLanguage() && Protocol && !Protocol->DisplayName.TrimStartAndEnd().IsEmpty())
+	if (Protocol && !Protocol->DisplayName.TrimStartAndEnd().IsEmpty())
 	{
-		return FText::FromString(Protocol->DisplayName);
+		return LocalizeName(Protocol->DisplayName);
 	}
-	if (!IsChineseLanguage() && Protocol && !Protocol->TypeKey.TrimStartAndEnd().IsEmpty())
-	{
-		return FText::FromString(MakeEnglishUnitName(Protocol->TypeKey));
-	}
-
 	static const FName AuthoredNameProperties[] = {
 		TEXT("Name"),
 		TEXT("DisplayName"),
@@ -171,7 +174,7 @@ FText GetMassBattleGalleryUnitDisplayName(const UMassBattleAgentConfigDataAsset*
 			const FText* Value = TextProperty->ContainerPtrToValuePtr<FText>(Unit);
 			if (Value && !Value->ToString().TrimStartAndEnd().IsEmpty())
 			{
-				return *Value;
+				return LocalizeName(Value->BuildSourceString());
 			}
 		}
 		if (const FStrProperty* StringProperty = FindFProperty<FStrProperty>(Unit->GetClass(), PropertyName))
@@ -179,7 +182,7 @@ FText GetMassBattleGalleryUnitDisplayName(const UMassBattleAgentConfigDataAsset*
 			const FString* Value = StringProperty->ContainerPtrToValuePtr<FString>(Unit);
 			if (Value && !Value->TrimStartAndEnd().IsEmpty())
 			{
-				return FText::FromString(*Value);
+				return LocalizeName(*Value);
 			}
 		}
 		if (const FNameProperty* NameProperty = FindFProperty<FNameProperty>(Unit->GetClass(), PropertyName))
@@ -187,10 +190,9 @@ FText GetMassBattleGalleryUnitDisplayName(const UMassBattleAgentConfigDataAsset*
 			const FName* Value = NameProperty->ContainerPtrToValuePtr<FName>(Unit);
 			if (Value && !Value->IsNone())
 			{
-				return FText::FromName(*Value);
+				return LocalizeName(Value->ToString());
 			}
 		}
 	}
-
 	return FText::FromString(MakeEnglishUnitName(Unit->GetName()));
 }

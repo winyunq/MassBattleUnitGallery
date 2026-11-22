@@ -49,6 +49,7 @@
 #include "UnrealClient.h"
 #include "Widgets/SViewport.h"
 #include "Subsystems/MassBattleSubsystem.h"
+#include "Tasks/MassBattleBPTaskAgentsMoveTo.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMassBattleUnitGallery, Log, All);
 
@@ -336,9 +337,8 @@ void AMassBattleUnitGalleryStage::BeginPlay()
 	// The gallery map may contain an authored Stage actor. Normalize its transform
 	// as well as dynamically spawned stages so the platform and displayed entity
 	// displayed Mass Entity all share the same world-space origin contract.
-	SetActorLocationAndRotation(
+	SetActorLocation(
 		FVector(0.0f, 0.0f, GetActorLocation().Z),
-		FRotator::ZeroRotator,
 		false,
 		nullptr,
 		ETeleportType::TeleportPhysics);
@@ -454,6 +454,49 @@ void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 					PrimaryLocation->InitialLocation.Y,
 					WorldXYError,
 					HistoryXYError);
+				if (CurrentAction == EMassBattleGalleryAction::CombatAttack && MassAPI->IsValid(SecondaryEntity))
+				{
+					if (const FLocating* Target = MassAPI->GetFragmentPtr<FLocating>(SecondaryEntity))
+					{
+						const FMBSTMobileFireState* Fire = MassAPI->GetFragmentPtr<FMBSTMobileFireState>(PrimaryEntity);
+						const FMoving* Moving = MassAPI->GetFragmentPtr<FMoving>(PrimaryEntity);
+						UE_LOG(LogMassBattleUnitGallery, Display,
+							TEXT("Range preview: TargetZ=%.3f MobileShots=%d Speed=%.2f Hold=%d MoveTask=%u Moving=%d Stop=%d Appearing=%d YawError=%.1f PitchError=%.1f"),
+							Target->Location.Z, Fire ? Fire->ShotSequence : 0,
+							Moving ? Moving->CurrentVelocity.Size2D() : 0.0f,
+							Fire && Fire->bMovementHoldRequested,
+							Moving ? Moving->ActiveMoveToTaskID : 0,
+							Moving && Moving->bMovingToGoal,
+							Moving && Moving->bStopActiveMovement,
+							MassAPI->HasFlag(PrimaryEntity, TEXT("Appearing")),
+							Fire ? Fire->LastYawErrorDegrees : 0.0f,
+							Fire ? Fire->LastPitchErrorDegrees : 0.0f);
+					}
+				}
+
+				if (CurrentBehavior == EMassBattleGalleryBehavior::Move)
+				{
+					if (const FMoving* Moving = MassAPI->GetFragmentPtr<FMoving>(PrimaryEntity))
+					{
+						UE_LOG(LogMassBattleUnitGallery, Display,
+							TEXT("Move preview: Goal=(%.2f,%.2f,%.2f) Velocity=(%.2f,%.2f) Desired=(%.2f,%.2f) Task=%u Moving=%d Stopped=%d Falling=%d PlayerDriven=%d Obstacle=%d"),
+							Moving->Goal.X, Moving->Goal.Y, Moving->Goal.Z,
+							Moving->CurrentVelocity.X, Moving->CurrentVelocity.Y,
+							Moving->DesiredVelocity.X, Moving->DesiredVelocity.Y,
+							Moving->ActiveMoveToTaskID, Moving->bMovingToGoal, Moving->bStopActiveMovement,
+							MassAPI->HasFlag(PrimaryEntity, TEXT("Falling")), MassAPI->HasFlag(PrimaryEntity, TEXT("PlayerDriven")),
+							Moving->bCachedTouchingObst);
+						if (const FMove* Move = MassAPI->GetFragmentPtr<FMove>(PrimaryEntity))
+						{
+							UE_LOG(LogMassBattleUnitGallery, Display,
+								TEXT("Move preview gate: Enabled=%d ComponentDriven=%d Speed=%.2f Acceptance=%.2f MoveState=%d Path=%d Appearing=%d Sleeping=%d Attacking=%d Dying=%d"),
+								Move->bEnable, Moving->bComponentDrivenPosition, Move->XY.MoveSpeed, Move->XY.AcceptanceRadius,
+								static_cast<int32>(Moving->MoveState), MassAPI->HasFlag(PrimaryEntity, TEXT("AStarMovingTo")),
+								MassAPI->HasFlag(PrimaryEntity, TEXT("Appearing")), MassAPI->HasFlag(PrimaryEntity, TEXT("Sleeping")),
+								MassAPI->HasFlag(PrimaryEntity, TEXT("Attacking")), MassAPI->HasFlag(PrimaryEntity, TEXT("Dying")));
+						}
+					}
+				}
 
 				if (MassAPI->HasTag<FMBSTSingleTurretTag>(PrimaryEntity))
 				{
@@ -1072,6 +1115,11 @@ FEntityHandle AMassBattleUnitGalleryStage::SpawnPreviewEntity(
 				Unit, this, MakeUniqueObjectName(this, Unit->GetClass(), Unit->GetFName()));
 			SpawnUnit->SetFlags(RF_Transient);
 			SpawnUnit->AnimShared.AnimData.OtherAnimData = *BehaviorData;
+			if (ViewMode == EMassBattleGalleryViewMode::Gallery && CurrentBehavior == EMassBattleGalleryBehavior::Move)
+			{
+				// The selected movement preview owns animation from the first frame.
+				SpawnUnit->Appear.bEnable = false;
+			}
 		}
 	}
 	FAgentSpawnRectangleShapeData Shape;
@@ -1109,6 +1157,16 @@ FEntityHandle AMassBattleUnitGalleryStage::SpawnPreviewEntity(
 void AMassBattleUnitGalleryStage::FinishPreviewRebuild()
 {
 	CurrentAction = PendingAction;
+	if (ViewMode == EMassBattleGalleryViewMode::Gallery && PrimaryUnit && !PrimaryUnit->Move.Z.bCanFly)
+	{
+		if (UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this))
+		{
+			if (FMove* Move = MassAPI->GetFragmentPtr<FMove>(PrimaryEntity))
+			{
+				Move->Z.bEnable = false;
+			}
+		}
+	}
 	AnchorPrimaryEntityAtWorldOrigin();
 	ApplyPassiveSandbagPolicy();
 	// Snap the target to its gallery-owned airborne anchor before activating an
@@ -1171,6 +1229,14 @@ void AMassBattleUnitGalleryStage::ApplyPassiveSandbagPolicy()
 	// ordinary MassBattle reactions on the target entity.
 	UMassBattleFuncLib::SetAgentControlMode(this, SecondaryEntity, EAgentControlMode::PlayerDriven);
 	const UMassBattleUnitGallerySettings* Settings = GetDefault<UMassBattleUnitGallerySettings>();
+	if (ViewMode == EMassBattleGalleryViewMode::Gallery)
+	{
+		// The renderer places the mesh pivot below the spawned collider center.
+		if (const FLocating* Target = MassAPI->GetFragmentPtr<FLocating>(SecondaryEntity))
+		{
+			SecondaryAnchorLocation.Z = Target->Location.Z;
+		}
+	}
 	if (FVisualize* Visualize = MassAPI->GetFragmentPtr<FVisualize>(SecondaryEntity))
 	{
 		Visualize->bEnable = !(ViewMode == EMassBattleGalleryViewMode::Gallery
@@ -1258,7 +1324,10 @@ void AMassBattleUnitGalleryStage::ApplyPassiveSandbagPolicy()
 
 void AMassBattleUnitGalleryStage::AnchorPrimaryEntityAtWorldOrigin()
 {
-	if (ViewMode != EMassBattleGalleryViewMode::Gallery)
+	const bool bMovingExhibit = PrimaryUnit && PrimaryUnit->Move.bEnable
+		&& (CurrentAction == EMassBattleGalleryAction::MoveLoop
+			|| (bBehaviorPreviewActive && CurrentBehavior == EMassBattleGalleryBehavior::Move));
+	if (ViewMode != EMassBattleGalleryViewMode::Gallery || bMovingExhibit)
 	{
 		return;
 	}
@@ -1268,6 +1337,15 @@ void AMassBattleUnitGalleryStage::AnchorPrimaryEntityAtWorldOrigin()
 	{
 		return;
 	}
+	if (CurrentAction == EMassBattleGalleryAction::CombatAttack && PrimaryUnit && PrimaryUnit->Move.bEnable)
+	{
+		const FMBSTMobileFireShared* Fire = MassAPI->GetSharedFragmentPtr<FMBSTMobileFireShared>(PrimaryEntity);
+		if (Fire && Fire->MobilityPolicy == EMBSTFireMobilityPolicy::AimAndFireWhileMoving)
+		{
+			return;
+		}
+	}
+
 	const bool bSingleTurretExhibit = MassAPI->HasTag<FMBSTSingleTurretTag>(PrimaryEntity);
 
 	if (FLocating* Locating = MassAPI->GetFragmentPtr<FLocating>(PrimaryEntity))
@@ -1321,13 +1399,16 @@ void AMassBattleUnitGalleryStage::AnchorPrimaryEntityAtWorldOrigin()
 		}
 		if (FRotating* Rotating = MassAPI->GetFragmentPtr<FRotating>(PrimaryEntity))
 		{
-			Rotating->Rotation = FRotator3f::ZeroRotator;
-			Rotating->Direction = FVector3f::ForwardVector;
-			Rotating->RotationQuat = FQuat4f::Identity;
-			Rotating->DesiredRotationQuat = FQuat4f::Identity;
+			const FRotator3f LaneFacing(0.0f, static_cast<float>(GetActorRotation().Yaw), 0.0f);
+			Rotating->Rotation = LaneFacing;
+			Rotating->Direction = LaneFacing.Vector();
+			Rotating->RotationQuat = LaneFacing.Quaternion();
+			Rotating->DesiredRotationQuat = Rotating->RotationQuat;
 		}
 
-		if (MassAPI->IsValid(SecondaryEntity))
+		const bool bMobileFireAiming = CurrentAction == EMassBattleGalleryAction::CombatAttack
+			&& MassAPI->HasTag<FMBSTMobileFireTag>(PrimaryEntity);
+		if (!bMobileFireAiming && MassAPI->IsValid(SecondaryEntity))
 		{
 			if (const FLocating* TargetLocation =
 				MassAPI->GetFragmentPtr<FLocating>(SecondaryEntity))
@@ -1407,37 +1488,45 @@ void AMassBattleUnitGalleryStage::UpdateSandbagMotion(const float DeltaSeconds)
 
 	const UMassBattleUnitGallerySettings* Settings = GetDefault<UMassBattleUnitGallerySettings>();
 	FVector TargetLocation = SecondaryAnchorLocation;
-	if (ViewMode == EMassBattleGalleryViewMode::Gallery
-		&& Settings->bEnableGallerySandbagYawSweep)
+	FRotator TargetFacing(0.0f, 180.0f, 0.0f);
+	if (ViewMode == EMassBattleGalleryViewMode::Gallery)
 	{
 		const float Period = FMath::Max(1.0f, Settings->GallerySandbagYawSweepPeriod);
 		SandbagMotionPhase = FMath::Fmod(
-			SandbagMotionPhase + DeltaSeconds * UE_TWO_PI / Period,
-			UE_TWO_PI);
+			SandbagMotionPhase + DeltaSeconds * UE_TWO_PI / Period, UE_TWO_PI);
 
-		// Keep the target at a fixed range and sweep deterministically around the
-		// displayed unit's native UE +X forward axis. No model/import coordinate
-		// conversion participates in this gallery-only target motion.
-		const float SweepHalfAngle = FMath::Clamp(
-			Settings->GallerySandbagYawAmplitudeDegrees,
-			0.0f,
-			90.0f);
-		const float SweepYaw = SweepHalfAngle * FMath::Sin(SandbagMotionPhase);
-		const FVector RadialOffset = FRotator(0.0f, SweepYaw, 0.0f).RotateVector(
-			FVector(CurrentUnitDistance, 0.0f, 0.0f));
-		TargetLocation = PrimarySpawnLocation + RadialOffset;
-		TargetLocation.Z = SecondaryAnchorLocation.Z;
+		float SweepYaw = 0.0f;
+		if (Settings->bEnableGallerySandbagYawSweep)
+		{
+
+			// Leave room for the board on both sides of the firing lane.
+			constexpr float TargetLaneHalfWidth = 120.0f;
+			float LaneHalfAngle = FMath::RadiansToDegrees(FMath::Asin(
+				FMath::Min(1.0f, TargetLaneHalfWidth / CurrentUnitDistance)));
+			if (const FMBSTSingleTurretShared* Turret = MassAPI->GetSharedFragmentPtr<FMBSTSingleTurretShared>(PrimaryEntity))
+			{
+				const float TraverseHalfAngle = FMath::Min(-Turret->YawLimitsDegrees.X, Turret->YawLimitsDegrees.Y);
+				LaneHalfAngle = FMath::Min(LaneHalfAngle, FMath::Max(0.0f, TraverseHalfAngle));
+			}
+			const float SweepHalfAngle = FMath::Clamp(
+				Settings->GallerySandbagYawAmplitudeDegrees, 0.0f, LaneHalfAngle);
+			SweepYaw = SweepHalfAngle * FMath::Sin(SandbagMotionPhase);
+		}
+
+		const float LaneYaw = GetActorRotation().Yaw + SweepYaw;
+		TargetLocation = PrimarySpawnLocation + FRotator(0.0f, LaneYaw, 0.0f).Vector() * CurrentUnitDistance;
+		constexpr float TargetLiftHeight = 72.0f;
+		TargetLocation.Z = SecondaryAnchorLocation.Z
+			+ TargetLiftHeight * (0.5f - 0.5f * FMath::Cos(SandbagMotionPhase));
+		TargetFacing.Yaw = LaneYaw + 180.0f;
 	}
 
 	SecondarySpawnLocation = TargetLocation;
 	UMassBattleFuncLib::SetAgentLocation(this, SecondaryEntity, TargetLocation);
-	UMassBattleFuncLib::SetAgentRotation(
-		this,
-		SecondaryEntity,
-		FRotator(0.0f, 180.0f, 0.0f));
+	UMassBattleFuncLib::SetAgentRotation(this, SecondaryEntity, TargetFacing);
 	if (FRotating* Rotating = MassAPI->GetFragmentPtr<FRotating>(SecondaryEntity))
 	{
-		Rotating->DesiredRotationQuat = FQuat4f(FRotator(0.0f, 180.0f, 0.0f).Quaternion());
+		Rotating->DesiredRotationQuat = FQuat4f(TargetFacing.Quaternion());
 	}
 
 	if (FMoving* Moving = MassAPI->GetFragmentPtr<FMoving>(SecondaryEntity))
@@ -1494,24 +1583,36 @@ void AMassBattleUnitGalleryStage::StartCombatAttack()
 		return;
 	}
 
-	TArray<FEntityHandle> Attackers;
-	Attackers.Add(PrimaryEntity);
-	FMBMoveFailCondition FailConditions;
-	FailConditions.StuckTimeLimit = 0.0f;
-	AttackTask = UMassBattleBPTaskAgentsChaseAttack::AgentsChaseAttack(
-		this,
-		Attackers,
-		SecondaryEntity,
-		false,
-		FailConditions,
-		FAgentTaskVisualizationConfig());
-	if (AttackTask)
+	UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this);
+	const FMBSTMobileFireShared* Fire = MassAPI
+		? MassAPI->GetSharedFragmentPtr<FMBSTMobileFireShared>(PrimaryEntity)
+		: nullptr;
+	if (ViewMode == EMassBattleGalleryViewMode::Gallery && PrimaryUnit->Move.bEnable
+		&& Fire && Fire->MobilityPolicy == EMBSTFireMobilityPolicy::AimAndFireWhileMoving)
 	{
-		AttackTask->Activate();
+		StartMoveLoop();
+		UMBSTSingleTurretBlueprintLibrary::SetMobileFireTargetEntity(this, PrimaryEntity, SecondaryEntity);
+	}
+	else
+	{
+		TArray<FEntityHandle> Attackers;
+		Attackers.Add(PrimaryEntity);
+		FMBMoveFailCondition FailConditions;
+		FailConditions.StuckTimeLimit = 0.0f;
+		AttackTask = UMassBattleBPTaskAgentsChaseAttack::AgentsChaseAttack(
+			this,
+			Attackers,
+			SecondaryEntity,
+			false,
+			FailConditions,
+			FAgentTaskVisualizationConfig());
+		if (AttackTask)
+		{
+			AttackTask->Activate();
+		}
 	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics")))
 	{
-		UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this);
 		const FLocating* PrimaryLocating = MassAPI
 			? MassAPI->GetFragmentPtr<FLocating>(PrimaryEntity)
 			: nullptr;
@@ -1539,7 +1640,7 @@ void AMassBattleUnitGalleryStage::StartCombatAttack()
 	}
 	RepeatCountdown = -1.0f;
 	SetStatus(FText::Format(
-		NSLOCTEXT("MassBattleUnitGallery", "CombatRunning", "攻击状态循环中：仅此状态临时启用攻击测试关系；展示单位攻击专用隐形沙袋，沙袋保持被动且绝不反击。射程 {0} uu，间距 {1} uu。"),
+		NSLOCTEXT("MassBattleUnitGallery", "CombatRunning", "攻击预览中。射程 {0} uu，靶距 {1} uu。"),
 		FText::AsNumber(FMath::RoundToInt(PrimaryUnit->Attack.Range)),
 		FText::AsNumber(FMath::RoundToInt(CurrentUnitDistance))));
 }
@@ -1552,17 +1653,66 @@ void AMassBattleUnitGalleryStage::StartMoveLoop()
 		return;
 	}
 
-	// A gallery previews authored movement animation while keeping the exhibit on
-	// the only physical platform. The Mass entity is never teleported or assigned
-	// a MoveTo path, so camera orbit and movement-state tests cannot make it fall.
-	CurrentBehavior = EMassBattleGalleryBehavior::Move;
-	CurrentBehaviorSlots = GetValidBehaviorSlots(CurrentBehavior);
-	if (!CurrentBehaviorSlots.IsEmpty())
+	const bool bCombatMove = CurrentAction == EMassBattleGalleryAction::CombatAttack;
+	if (!bCombatMove)
 	{
+		CurrentBehavior = EMassBattleGalleryBehavior::Move;
+		CurrentBehaviorSlots = GetValidBehaviorSlots(CurrentBehavior);
+		if (CurrentBehaviorSlots.IsEmpty())
+		{
+			return;
+		}
 		CurrentBehaviorSlot = CurrentBehaviorSlots.Contains(CurrentBehaviorSlot)
 			? CurrentBehaviorSlot
 			: CurrentBehaviorSlots[0];
 		bBehaviorPreviewActive = true;
+	}
+
+	if (ViewMode == EMassBattleGalleryViewMode::Gallery)
+	{
+		float NearLeg = 170.0f;
+		float FarLeg = 170.0f;
+		if (UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this))
+		{
+			if (FMove* Move = MassAPI->GetFragmentPtr<FMove>(PrimaryEntity))
+			{
+				Move->XY.bStopActiveMovement = false;
+				if (bCombatMove)
+				{
+					const FMBSTSingleTurretShared* Turret = MassAPI->GetSharedFragmentPtr<FMBSTSingleTurretShared>(PrimaryEntity);
+					const FMBSTMobileFireShared* Fire = MassAPI->GetSharedFragmentPtr<FMBSTMobileFireShared>(PrimaryEntity);
+					if (Turret && Fire && Turret->YawSpeedDegreesPerSecond > 0.0f)
+					{
+						const float AimSeconds = 180.0f / Turret->YawSpeedDegreesPerSecond + Fire->WindupSeconds;
+						FarLeg = CurrentUnitDistance + Move->XY.MoveSpeed * AimSeconds + Move->XY.AcceptanceRadius;
+						NearLeg = FMath::Min(NearLeg, CurrentUnitDistance * 0.5f);
+					}
+				}
+			}
+			if (FMoving* Moving = MassAPI->GetFragmentPtr<FMoving>(PrimaryEntity))
+			{
+				Moving->bMoveInputIgnored = false;
+			}
+			MassAPI->ClearFlag(PrimaryEntity, TEXT("Appearing"));
+		}
+		const FVector LaneAxis = GetActorForwardVector().GetSafeNormal2D();
+		const FVector NearPoint = PrimarySpawnLocation + LaneAxis * NearLeg;
+		const FVector FarPoint = PrimarySpawnLocation - LaneAxis * FarLeg;
+		const FVector FirstPoint = bCombatMove ? FarPoint : NearPoint;
+		FMBMoveGoal Goal;
+		Goal.Locations.Add(FirstPoint);
+		FMBMoveNavigation Navigation;
+		Navigation.Mode = ENavMode::Custom;
+		Navigation.CustomPathMode = ECustomPathMode::PingPong;
+		Navigation.CustomPaths.AddDefaulted_GetRef().Points = {FirstPoint, bCombatMove ? NearPoint : FarPoint};
+		if (UMassBattleBPTaskAgentsMoveTo* Task = UMassBattleBPTaskAgentsMoveTo::AgentsMoveTo(
+			this, {PrimaryEntity}, MoveTemp(Goal), MoveTemp(Navigation)))
+		{
+			Task->Activate();
+		}
+	}
+	if (!bCombatMove)
+	{
 		PlayCurrentBehaviorVariant();
 	}
 }
@@ -1640,6 +1790,13 @@ void AMassBattleUnitGalleryStage::StartBehaviorPreview()
 	if (CurrentBehavior == EMassBattleGalleryBehavior::Hit)
 	{
 		PlayBehavior(CurrentBehavior, CurrentBehaviorSlot, CurrentPlaybackMode);
+		return;
+	}
+	if (ViewMode == EMassBattleGalleryViewMode::Gallery
+		&& CurrentBehavior == EMassBattleGalleryBehavior::Move
+		&& PrimaryUnit && PrimaryUnit->Move.bEnable)
+	{
+		StartMoveLoop();
 		return;
 	}
 	CurrentBehaviorSlots = GetValidBehaviorSlots(CurrentBehavior);
@@ -1749,7 +1906,7 @@ void AMassBattleUnitGalleryStage::UpdateAttackAnimationSelection()
 
 void AMassBattleUnitGalleryStage::AdvanceBehaviorPreview()
 {
-	if (CurrentBehaviorSlots.IsEmpty())
+	if (CurrentBehaviorSlots.IsEmpty() || !IsEntityAlive(PrimaryEntity))
 	{
 		return;
 	}
@@ -1807,7 +1964,21 @@ void AMassBattleUnitGalleryStage::UpdateCameraFraming() const
 {
 	for (TActorIterator<AMassBattleUnitGalleryPawn> It(GetWorld()); It; ++It)
 	{
-		It->FrameStage(GetStageFocusLocation(), GetStageFramingRadius());
+		FVector Focus = GetStageFocusLocation();
+		float Radius = GetStageFramingRadius();
+		if (ViewMode == EMassBattleGalleryViewMode::Gallery)
+		{
+			if (CurrentAction == EMassBattleGalleryAction::CombatAttack)
+			{
+				Focus += GetActorForwardVector().GetSafeNormal2D() * (CurrentUnitDistance * 0.5f);
+				Radius = FMath::Max(Radius, CurrentUnitDistance * 0.65f);
+			}
+			else if (bBehaviorPreviewActive && CurrentBehavior == EMassBattleGalleryBehavior::Move)
+			{
+				Radius = FMath::Max(Radius, 215.0f);
+			}
+		}
+		It->FrameStage(Focus, Radius);
 		break;
 	}
 }

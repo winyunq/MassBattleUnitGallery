@@ -17,11 +17,11 @@ namespace
 	int32 CountAdditionalActions(const FAnimData& Data)
 	{
 		int32 Count = 0;
-		Count += Data.Anim0.X >= 0.0f ? 1 : 0;
-		Count += Data.Anim1.X >= 0.0f ? 1 : 0;
-		Count += Data.Anim2.X >= 0.0f ? 1 : 0;
-		Count += Data.Anim3.X >= 0.0f ? 1 : 0;
-		Count += Data.Anim4.X >= 0.0f ? 1 : 0;
+		for (int32 Slot = 0; Slot < AnimationHelpers::SlotsPerBucket; ++Slot)
+		{
+			const FVector4f Clip = AnimationHelpers::GetDataFromIndex(Data, Slot);
+			Count += Clip.X >= 0.0f && Clip.X < AnimationHelpers::INVALID_ANIM_INDEX && Clip.W > Clip.Z ? 1 : 0;
+		}
 		return Count;
 	}
 

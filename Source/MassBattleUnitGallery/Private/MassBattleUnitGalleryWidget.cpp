@@ -28,7 +28,6 @@
 #include "Modules/ModuleManager.h"
 #include "GameFramework/PlayerState.h"
 #include "UObject/StructOnScope.h"
-#include "../public/massbattleunitgallerywidget.h"
 #include "Internationalization/StringTable.h"
 #include "Internationalization/StringTableCore.h"
 #include "UI/RTSTooltipWidget.h"
@@ -81,27 +80,6 @@ namespace
 			return NSLOCTEXT("MassBattleUnitGallery", "NoSelection", "未选择单位");
 		}
 		return GetMassBattleGalleryUnitDisplayName(Unit);
-	}
-
-	const FAnimData* GetBehaviorData(const UMassBattleAgentConfigDataAsset* Unit, const EMassBattleGalleryBehavior Behavior)
-	{
-		if (!Unit)
-		{
-			return nullptr;
-		}
-		const FAnimsData& Data = Unit->AnimShared.AnimData;
-		switch (Behavior)
-		{
-		case EMassBattleGalleryBehavior::Idle: return &Data.IdleAnimData;
-		case EMassBattleGalleryBehavior::Move: return &Data.MoveAnimData;
-		case EMassBattleGalleryBehavior::Fall: return &Data.FallAnimData;
-		case EMassBattleGalleryBehavior::Appear: return &Data.AppearAnimData;
-		case EMassBattleGalleryBehavior::Attack: return &Data.AttackAnimData;
-		case EMassBattleGalleryBehavior::Hit: return &Data.HitAnimData;
-		case EMassBattleGalleryBehavior::Death: return &Data.DeathAnimData;
-		case EMassBattleGalleryBehavior::Other: return &Data.OtherAnimData;
-		default: return nullptr;
-		}
 	}
 
 	FSlateFontInfo GetGalleryFont()
@@ -1127,7 +1105,10 @@ void UMassBattleUnitGalleryWidget::RebuildBehaviorList()
 		return;
 	}
 	BehaviorList->ClearChildren();
-	const UMassBattleAgentConfigDataAsset* Unit = Stage ? Stage->GetPrimaryUnit() : nullptr;
+	if (!Stage || !Stage->GetPrimaryUnit())
+	{
+		return;
+	}
 	static constexpr EMassBattleGalleryBehavior Behaviors[] = {
 		EMassBattleGalleryBehavior::Idle,
 		EMassBattleGalleryBehavior::Move,
@@ -1141,21 +1122,9 @@ void UMassBattleUnitGalleryWidget::RebuildBehaviorList()
 
 	for (const EMassBattleGalleryBehavior Behavior : Behaviors)
 	{
-		const FAnimData* Data = GetBehaviorData(Unit, Behavior);
-		TArray<int32> ValidSlots;
-		if (Data)
-		{
-			for (int32 SlotIndex = 0; SlotIndex < 5; ++SlotIndex)
-			{
-				if (AnimationHelpers::GetDataFromIndex(*Data, SlotIndex).X >= 0.0f)
-				{
-					ValidSlots.Add(SlotIndex);
-				}
-			}
-		}
-
+		const TArray<int32> ValidSlots = Stage->GetValidBehaviorSlots(Behavior);
 		const bool bCombatPreview = Behavior == EMassBattleGalleryBehavior::Attack
-			&& Unit && Unit->Attack.bEnable;
+			&& Stage->SupportsCombatPreview();
 		if (ValidSlots.IsEmpty() && !bCombatPreview)
 		{
 			continue;
@@ -1163,7 +1132,7 @@ void UMassBattleUnitGalleryWidget::RebuildBehaviorList()
 
 		const int32 RandomCommand = static_cast<int32>(Behavior) * 100
 			+ static_cast<int32>(EMassBattleGalleryPlaybackMode::Random) * 10;
-		const bool bExpanded = ExpandedBehavior == static_cast<int32>(Behavior);
+		const bool bExpanded = Stage->IsBehaviorPreviewActive() && Stage->GetCurrentBehavior() == Behavior;
 		AddBehaviorButton(BehaviorList,
 			GetMassBattleGalleryBehaviorText(Behavior), RandomCommand, bExpanded);
 		if (ValidSlots.IsEmpty())
@@ -1181,9 +1150,7 @@ void UMassBattleUnitGalleryWidget::RebuildBehaviorList()
 			const int32 EncodedCommand = static_cast<int32>(Behavior) * 100
 				+ static_cast<int32>(EMassBattleGalleryPlaybackMode::RepeatOne) * 10
 				+ SlotIndex + 1;
-			const bool bSelected = Stage
-				&& Stage->IsBehaviorPreviewActive()
-				&& Stage->GetCurrentBehavior() == Behavior
+			const bool bSelected = bExpanded
 				&& Stage->GetCurrentPlaybackMode() == EMassBattleGalleryPlaybackMode::RepeatOne
 				&& Stage->GetCurrentBehaviorSlot() == SlotIndex;
 			UVerticalBox* VariantColumn = WidgetTree->ConstructWidget<UVerticalBox>();
@@ -1557,7 +1524,6 @@ void UMassBattleUnitGalleryWidget::HandleBehaviorCommand(const int32 EncodedComm
 		static_cast<int32>(EMassBattleGalleryPlaybackMode::RepeatOne),
 		static_cast<int32>(EMassBattleGalleryPlaybackMode::Random));
 	const int32 SlotIndex = Remainder % 10 - 1;
-	ExpandedBehavior = BehaviorValue;
 	Stage->PlayBehavior(
 		static_cast<EMassBattleGalleryBehavior>(BehaviorValue),
 		SlotIndex,

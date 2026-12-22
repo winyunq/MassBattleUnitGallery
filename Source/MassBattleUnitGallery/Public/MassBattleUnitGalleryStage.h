@@ -97,6 +97,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "MassBattle Gallery")
 	TArray<int32> GetValidBehaviorSlots(EMassBattleGalleryBehavior Behavior) const;
 
+	/** Native attacks and mobile controllers can both preview without a VAT slot. */
+	bool SupportsCombatPreview() const;
+
 	UFUNCTION(BlueprintPure, Category = "MassBattle Gallery")
 	FText GetStatusText() const { return StatusText; }
 
@@ -135,23 +138,18 @@ private:
 		int32 Team,
 		float HealthOverride,
 		const FVector& Location,
-		const FRotator& Rotation);
+		const FRotator& Rotation,
+		bool bPrimary);
 	void FinishPreviewRebuild();
 	/** Keeps the target as a damage-reactive MassBattleFrame unit with no autonomous intent. */
 	void ApplyPassiveSandbagPolicy();
 	/** Pins the centered gallery's displayed Mass Entity to world X=0, Y=0. */
 	void AnchorPrimaryEntityAtWorldOrigin();
-	void ExecuteCurrentAction();
 	void StartCombatAttack();
-	void StartMoveLoop();
-	void StartOtherMontage(int32 SlotIndex);
 	void StartBehaviorPreview();
 	void PlayCurrentBehaviorVariant();
 	void AdvanceBehaviorPreview();
-	void UpdateAttackAnimationSelection();
 	const FAnimData* GetBehaviorAnimData(EMassBattleGalleryBehavior Behavior) const;
-	void UpdateSandbagMotion(float DeltaSeconds);
-	void UpdateTurntablePresentation();
 	void ApplyStageMaterials();
 	FVector GetDisplaySurfaceOrigin() const;
 	void UpdateCameraFraming() const;
@@ -172,11 +170,11 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMassBattleAgentConfigDataAsset> SecondaryUnit;
 
-	/** Preserved while Gallery mode temporarily locks the target to PrimaryUnit. */
+	/** Preserved while Gallery mode uses a dedicated target. */
 	UPROPERTY(Transient)
 	TObjectPtr<UMassBattleAgentConfigDataAsset> LaboratorySecondaryUnit;
 
-	/** Dedicated invisible/passive AgentConfig used only by the centered gallery. */
+	/** Dedicated passive AgentConfig used only by the centered gallery. */
 	UPROPERTY(Transient)
 	TObjectPtr<UMassBattleAgentConfigDataAsset> GallerySandbagUnit;
 
@@ -206,14 +204,12 @@ private:
 	FEntityHandle SecondaryEntity;
 	FVector PrimarySpawnLocation = FVector::ZeroVector;
 	FVector SecondarySpawnLocation = FVector::ZeroVector;
-	FVector SecondaryAnchorLocation = FVector::ZeroVector;
 
 	float CurrentUnitDistance = 0.0f;
 	float RepeatCountdown = -1.0f;
 	float StatusAccumulator = 0.0f;
 	int32 LastDiagnosticShot = 0;
 	float FixedStageDiagnosticAccumulator = 0.0f;
-	float SandbagMotionPhase = 0.0f;
 	float DisplaySurfaceHeight = 24.0f;
 	int32 ActivePrimaryTeam = 0;
 	int32 ActiveTargetTeam = 1;
@@ -224,7 +220,6 @@ private:
 	bool bBehaviorPreviewActive = false;
 	bool bPendingBehaviorStart = false;
 	bool bAwaitingBehaviorCompletion = false;
-	bool bAttackVariantPrimed = false;
 	EMassBattleGalleryViewMode ViewMode = EMassBattleGalleryViewMode::Gallery;
 	EMassBattleGalleryBehavior CurrentBehavior = EMassBattleGalleryBehavior::Idle;
 	EMassBattleGalleryPlaybackMode CurrentPlaybackMode = EMassBattleGalleryPlaybackMode::RepeatOne;

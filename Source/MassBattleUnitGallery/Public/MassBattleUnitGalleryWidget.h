@@ -195,6 +195,4 @@ private:
 	bool bRefreshingDirectoryOptions = false;
 	bool bDirectoryButtonsInitialized = false;
 	EMassBattleGalleryBrowserMode BrowserMode = EMassBattleGalleryBrowserMode::PrimaryUnit;
-
-    int32 ExpandedBehavior = INDEX_NONE;
 };

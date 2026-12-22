@@ -16,8 +16,6 @@ namespace
 	constexpr float DefaultZoomScale = 1.0f;
 	constexpr float InteractiveMinZoomScale = 0.18f;
 	constexpr float InteractiveMaxZoomScale = 5.0f;
-	constexpr float RestoredMinZoomScale = 0.5f;
-	constexpr float RestoredMaxZoomScale = 2.0f;
 }
 
 AMassBattleUnitGalleryPawn::AMassBattleUnitGalleryPawn()
@@ -73,12 +71,20 @@ void AMassBattleUnitGalleryPawn::Tick(const float DeltaSeconds)
 void AMassBattleUnitGalleryPawn::FrameStage(const FVector& FocusLocation, const float FramingRadius)
 {
 	TargetFocus = FocusLocation;
-	// FramingRadius is presentation data computed from the showcased unit. Keep
-	// it independent of Attack.Range, but do not impose a 1024 uu floor: that
-	// made deliberately small strategic units (for example 32 uu aircraft)
-	// occupy only a few pixels in the gallery.
-	BaseArmLength = FMath::Clamp(FramingRadius * 2.4f, 64.0f, 30000.0f);
-	TargetArmLength = FMath::Clamp(BaseArmLength * ZoomScale, 24.0f, 40000.0f);
+	// Apply the new range and midpoint together. Independent lag on these two
+	// values can put the camera inside the unit during a long-to-short switch.
+	BaseArmLength = FMath::Max(FramingRadius * 2.4f, 64.0f);
+	TargetArmLength = FMath::Max(BaseArmLength * ZoomScale, 24.0f);
+	if (GalleryStage && GalleryStage->GetViewMode() == EMassBattleGalleryViewMode::Gallery)
+	{
+		SpringArm->bEnableCameraLag = false;
+		SetActorLocation(TargetFocus);
+		SpringArm->TargetArmLength = TargetArmLength;
+	}
+	else
+	{
+		SpringArm->bEnableCameraLag = true;
+	}
 }
 
 void AMassBattleUnitGalleryPawn::SetGalleryStage(AMassBattleUnitGalleryStage* InStage)
@@ -98,7 +104,7 @@ void AMassBattleUnitGalleryPawn::AddZoomInput(const float ZoomSteps)
 		ZoomScale * FMath::Pow(0.82f, ZoomSteps),
 		InteractiveMinZoomScale,
 		InteractiveMaxZoomScale);
-	TargetArmLength = FMath::Clamp(BaseArmLength * ZoomScale, 24.0f, 40000.0f);
+	TargetArmLength = FMath::Max(BaseArmLength * ZoomScale, 24.0f);
 }
 
 void AMassBattleUnitGalleryPawn::ResetView()
@@ -179,10 +185,8 @@ void AMassBattleUnitGalleryPawn::LoadViewState()
 	}
 	GConfig->GetFloat(GalleryViewSection, TEXT("OrbitPitch"), OrbitPitch, GGameUserSettingsIni);
 	GConfig->GetFloat(GalleryViewSection, TEXT("OrbitYaw"), OrbitYaw, GGameUserSettingsIni);
-	GConfig->GetFloat(GalleryViewSection, TEXT("ZoomScale"), ZoomScale, GGameUserSettingsIni);
-	ZoomScale = FMath::IsFinite(ZoomScale)
-		? FMath::Clamp(ZoomScale, RestoredMinZoomScale, RestoredMaxZoomScale)
-		: DefaultZoomScale;
+	// Save the orbit, but start each visit at the selected unit's full range.
+	ZoomScale = DefaultZoomScale;
 	// Deterministic command-line framing is useful for automated unit/VAT QA and
 	// deliberately overrides only the transient view used by this process.
 	bHasCommandLineViewOverride = FParse::Value(FCommandLine::Get(), TEXT("MassBattleGalleryZoom="), ZoomScale);
@@ -196,7 +200,7 @@ void AMassBattleUnitGalleryPawn::LoadViewState()
 	OrbitYaw = FMath::UnwindDegrees(OrbitYaw);
 	OrbitPitch = FMath::Clamp(OrbitPitch, -82.0f, -5.0f);
 	ZoomScale = FMath::Clamp(ZoomScale, InteractiveMinZoomScale, InteractiveMaxZoomScale);
-	TargetArmLength = FMath::Clamp(BaseArmLength * ZoomScale, 24.0f, 40000.0f);
+	TargetArmLength = FMath::Max(BaseArmLength * ZoomScale, 24.0f);
 }
 
 void AMassBattleUnitGalleryPawn::SaveViewState() const
@@ -209,10 +213,5 @@ void AMassBattleUnitGalleryPawn::SaveViewState() const
 	}
 	GConfig->SetFloat(GalleryViewSection, TEXT("OrbitPitch"), OrbitPitch, GGameUserSettingsIni);
 	GConfig->SetFloat(GalleryViewSection, TEXT("OrbitYaw"), OrbitYaw, GGameUserSettingsIni);
-	GConfig->SetFloat(
-		GalleryViewSection,
-		TEXT("ZoomScale"),
-		FMath::Clamp(ZoomScale, RestoredMinZoomScale, RestoredMaxZoomScale),
-		GGameUserSettingsIni);
 	GConfig->Flush(false, GGameUserSettingsIni);
 }

@@ -37,7 +37,7 @@ public:
 	TSoftObjectPtr<UMassBattleAgentConfigDataAsset> DefaultSecondaryUnit;
 
 	/** Gallery-only passive target authored through the MassBattle unit workflow. */
-	UPROPERTY(Config, EditAnywhere, Category = "Defaults", meta = (DisplayName = "图鉴专用隐形沙袋单位"))
+	UPROPERTY(Config, EditAnywhere, Category = "Defaults", meta = (DisplayName = "图鉴专用沙袋单位"))
 	TSoftObjectPtr<UMassBattleAgentConfigDataAsset> GallerySandbagUnit;
 
 	/** Editable UMG front end. Falls back to the native widget if the asset is unavailable. */
@@ -60,19 +60,9 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Stage", meta = (ClampMin = "0.0", DisplayName = "重复测试间隔"))
 	float RepeatDelay = 1.0f;
 
-	/** Centered gallery only: the target stays a real Mass entity but is not rendered. */
+	/** Hide only the presentation of the gallery target. */
 	UPROPERTY(Config, EditAnywhere, Category = "Stage", meta = (DisplayName = "图鉴模式隐藏沙袋"))
-	bool bHideGallerySandbag = true;
-
-	/** Sweep the hidden target around the displayed unit's forward direction. */
-	UPROPERTY(Config, EditAnywhere, Category = "Stage", meta = (DisplayName = "图鉴沙袋启用水平扇扫"))
-	bool bEnableGallerySandbagYawSweep = true;
-
-	UPROPERTY(Config, EditAnywhere, Category = "Stage", meta = (ClampMin = "1.0", ClampMax = "60.0", DisplayName = "沙袋水平扇扫周期（秒）"))
-	float GallerySandbagYawSweepPeriod = 9.0f;
-
-	UPROPERTY(Config, EditAnywhere, Category = "Stage", meta = (ClampMin = "0.0", ClampMax = "90.0", DisplayName = "沙袋水平扇扫半角（度）"))
-	float GallerySandbagYawAmplitudeDegrees = 30.0f;
+	bool bHideGallerySandbag = false;
 
 	/** 图鉴展示单位使用的队伍。 */
 	UPROPERTY(Config, EditAnywhere, Category = "MassBattleFrame", meta = (ClampMin = "0", ClampMax = "9", DisplayName = "主单位队伍"))

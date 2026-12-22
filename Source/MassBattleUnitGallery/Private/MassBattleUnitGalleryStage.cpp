@@ -9,6 +9,7 @@
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/MassBattleAgentComponent.h"
 #include "Engine/TextureCube.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -425,8 +426,19 @@ void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 	if (FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics"))
 		)
 	{
+		if (auto* Bound = UMassBattleAgentComponent::GetComponentFromEntityHandle(this, PrimaryEntity))
+		{
+			for (auto* Mesh : TInlineComponentArray<USkeletalMeshComponent*>(Bound->GetOwner()))
+				AddTickPrerequisiteComponent(Mesh);
+		}
 		FixedStageDiagnosticAccumulator += DeltaSeconds;
-		if (FixedStageDiagnosticAccumulator >= 2.0f)
+		const auto* GalleryAPI = UMassAPISubsystem::GetPtr(this);
+		const auto* CurrentFire = GalleryAPI && GalleryAPI->IsValid(PrimaryEntity)
+			? GalleryAPI->GetFragmentPtr<FMBSTMobileFireState>(PrimaryEntity) : nullptr;
+		const int32 Sequence = CurrentFire ? CurrentFire->ShotSequence : 0;
+		const bool bNewShot = Sequence != LastDiagnosticShot;
+		LastDiagnosticShot = Sequence;
+		if (bNewShot || FixedStageDiagnosticAccumulator >= 2.0f)
 		{
 			FixedStageDiagnosticAccumulator = 0.0f;
 			UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this);
@@ -504,6 +516,23 @@ void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 						MassAPI->GetFragmentPtr<FRotating>(PrimaryEntity);
 					const FMBSTSingleTurretState* TurretState =
 						MassAPI->GetFragmentPtr<FMBSTSingleTurretState>(PrimaryEntity);
+					FMBSTSingleTurretPose Pose;
+					auto* Binding = UMassBattleAgentComponent::GetComponentFromEntityHandle(this, PrimaryEntity);
+					if (Binding && UMBSTSingleTurretBlueprintLibrary::GetSingleTurretPose(this, PrimaryEntity, Pose))
+					{
+						for (auto* Part : TInlineComponentArray<USkeletalMeshComponent*>(Binding->GetOwner()))
+						{
+							for (FName Socket : { FName(TEXT("FX_Muzzle")), FName(TEXT("Muzzle")) })
+							{
+								if (!Part->DoesSocketExist(Socket)) continue;
+								const FVector Point = Part->GetSocketLocation(Socket);
+								UE_LOG(LogMassBattleUnitGallery, Display,
+									TEXT("Gallery socket %s local=%s world=%s Mass=%s gap=%.6f cm"),
+									*Socket.ToString(), *Binding->GetComponentTransform().InverseTransformPosition(Point).ToString(),
+									*Point.ToString(), *Pose.MuzzleWorld.GetLocation().ToString(), FVector::Dist(Point, Pose.MuzzleWorld.GetLocation()));
+							}
+						}
+					}
 					UE_LOG(LogMassBattleUnitGallery, Display,
 						TEXT("Static single-turret invariant: BodyYaw=%.6f CurrentTurretYaw=%.6f TargetTurretYaw=%.6f Z=%.6f InitialZ=%.6f"),
 						BodyRotation ? BodyRotation->Rotation.Yaw : 0.0f,
@@ -831,7 +860,8 @@ void AMassBattleUnitGalleryStage::PlayBehavior(
 	const int32 SlotIndex,
 	const EMassBattleGalleryPlaybackMode PlaybackMode)
 {
-	if (Behavior == EMassBattleGalleryBehavior::Hit)
+	const TArray<int32> ValidSlots = GetValidBehaviorSlots(Behavior);
+	if (Behavior == EMassBattleGalleryBehavior::Hit && ValidSlots.IsEmpty())
 	{
 		if (IsEntityAlive(PrimaryEntity))
 		{
@@ -849,7 +879,6 @@ void AMassBattleUnitGalleryStage::PlayBehavior(
 		}
 		return;
 	}
-	const TArray<int32> ValidSlots = GetValidBehaviorSlots(Behavior);
 	if (ValidSlots.IsEmpty() && Behavior != EMassBattleGalleryBehavior::Attack)
 	{
 		SetStatus(FText::Format(
@@ -1583,36 +1612,24 @@ void AMassBattleUnitGalleryStage::StartCombatAttack()
 		return;
 	}
 
-	UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this);
-	const FMBSTMobileFireShared* Fire = MassAPI
-		? MassAPI->GetSharedFragmentPtr<FMBSTMobileFireShared>(PrimaryEntity)
-		: nullptr;
-	if (ViewMode == EMassBattleGalleryViewMode::Gallery && PrimaryUnit->Move.bEnable
-		&& Fire && Fire->MobilityPolicy == EMBSTFireMobilityPolicy::AimAndFireWhileMoving)
+	TArray<FEntityHandle> Attackers;
+	Attackers.Add(PrimaryEntity);
+	FMBMoveFailCondition FailConditions;
+	FailConditions.StuckTimeLimit = 0.0f;
+	AttackTask = UMassBattleBPTaskAgentsChaseAttack::AgentsChaseAttack(
+		this,
+		Attackers,
+		SecondaryEntity,
+		false,
+		FailConditions,
+		FAgentTaskVisualizationConfig());
+	if (AttackTask)
 	{
-		StartMoveLoop();
-		UMBSTSingleTurretBlueprintLibrary::SetMobileFireTargetEntity(this, PrimaryEntity, SecondaryEntity);
-	}
-	else
-	{
-		TArray<FEntityHandle> Attackers;
-		Attackers.Add(PrimaryEntity);
-		FMBMoveFailCondition FailConditions;
-		FailConditions.StuckTimeLimit = 0.0f;
-		AttackTask = UMassBattleBPTaskAgentsChaseAttack::AgentsChaseAttack(
-			this,
-			Attackers,
-			SecondaryEntity,
-			false,
-			FailConditions,
-			FAgentTaskVisualizationConfig());
-		if (AttackTask)
-		{
-			AttackTask->Activate();
-		}
+		AttackTask->Activate();
 	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics")))
 	{
+		UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this);
 		const FLocating* PrimaryLocating = MassAPI
 			? MassAPI->GetFragmentPtr<FLocating>(PrimaryEntity)
 			: nullptr;

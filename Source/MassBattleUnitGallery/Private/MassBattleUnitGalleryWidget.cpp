@@ -1,4 +1,5 @@
 #include "MassBattleUnitGalleryWidget.h"
+#include "RTSUnitTypeProtocol.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -835,21 +836,19 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 			{
 				FactionDirectory->SetOrientation(Orient_Horizontal);
 				FactionDirectory->ClearChildren();
-				const TArray<TPair<FName, FText>>& FactionOptions = GetFactionDirectoryOptions();
-				AddDirectoryButton(FactionDirectory, -1000, FactionOptions[0].Value, SelectedFactionId == FactionOptions[0].Key);
-				AddDirectoryButton(FactionDirectory, -1001, FactionOptions[1].Value, SelectedFactionId == FactionOptions[1].Key);
-				AddDirectoryButton(FactionDirectory, -1002, FactionOptions[2].Value, SelectedFactionId == FactionOptions[2].Key);
-				AddDirectoryButton(FactionDirectory, -1003, FactionOptions[3].Value, SelectedFactionId == FactionOptions[3].Key);
-				AddDirectoryButton(FactionDirectory, -1004, FactionOptions[4].Value, SelectedFactionId == FactionOptions[4].Key);
-				AddDirectoryButton(FactionDirectory, -1005, FactionOptions[5].Value, SelectedFactionId == FactionOptions[5].Key);
-				AddDirectoryButton(FactionDirectory, -1006, FactionOptions[6].Value, SelectedFactionId == FactionOptions[6].Key);
-				AddDirectoryButton(FactionDirectory, -1007, FactionOptions[7].Value, SelectedFactionId == FactionOptions[7].Key);
-				AddDirectoryButton(FactionDirectory, -1008, FactionOptions[8].Value, SelectedFactionId == FactionOptions[8].Key);
-				AddDirectoryButton(FactionDirectory, -1009, FactionOptions[9].Value, SelectedFactionId == FactionOptions[9].Key);
+				int32 EntryId = -1000;
+				for (const auto& Option : GetFactionDirectoryOptions())
+				{
+					AddDirectoryButton(FactionDirectory, EntryId--, Option.Value, SelectedFactionId == Option.Key);
+				}
 			}
 			RebuildTechnologyDirectory();
 			bDirectoryButtonsInitialized = true;
 		}
+	FString SeatSkin;
+	GConfig->GetString(RTSUnitTypeProtocol::EastAsiaFactionSkins, *SelectedFactionId.ToString(), SeatSkin, GGameIni);
+	const FName ChinaFaction(TEXT("中国单位"));
+	const FName FactionFilter = SeatSkin.IsEmpty() ? SelectedFactionId : ChinaFaction;
 	UScrollBox* SameFamilyList = Cast<UScrollBox>(
 		WidgetTree->FindWidget(TEXT("SameFamilyList")));
 	if (SameFamilyList)
@@ -879,7 +878,9 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 	const FMassBattleGalleryUnitEntry* SelectedEntry = Catalog.IsValidIndex(SelectedCatalogIndex)
 		? &Catalog[SelectedCatalogIndex]
 		: nullptr;
-	FString SelectedFamilyValue = SelectedEntry ? SelectedEntry->FamilyId.ToString() : FString();
+	const FString SelectedFamilyValue = SelectedEntry && !SelectedEntry->FamilyId.IsNone()
+		? SelectedEntry->FamilyId.ToString()
+		: FString();
 	FString SelectedFamilyName;
 	FString SelectedModelName;
 	if (!SelectedFamilyValue.Split(TEXT("|"), &SelectedFamilyName, &SelectedModelName))
@@ -906,13 +907,13 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 			NSLOCTEXT("MassBattleUnitGallery", "TechnologyLineAll", "全部"),
 			!bBrowsingTechnologyLine);
 	}
-	TSet<FString> AddedFamilyNames;
+	TMap<FString, TPair<int32, UMassBattleGalleryUnitButton*>> FamilyButtons;
 	TSet<FString> AddedSameFamilyModelIds;
 	TSet<FString> AddedVariantPaths;
 	for (int32 Index = 0; Index < Catalog.Num(); ++Index)
 	{
 		const FMassBattleGalleryUnitEntry& Entry = Catalog[Index];
-		FString FamilyPath = Entry.FamilyId.ToString();
+		const FString FamilyPath = Entry.FamilyId.IsNone() ? FString() : Entry.FamilyId.ToString();
 		FString EntryFamilyName;
 		FString EntryModelName;
 		if (!FamilyPath.Split(TEXT("|"), &EntryFamilyName, &EntryModelName))
@@ -939,7 +940,8 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 				++SameFamilyCount;
 			}
 		}
-		if (!SelectedFactionId.IsNone() && Entry.FactionId != SelectedFactionId
+		if (!FactionFilter.IsNone() && (Entry.FactionId != FactionFilter
+			|| (!SeatSkin.IsEmpty() && Entry.FactionId == ChinaFaction && !Entry.ObjectPath.EndsWith(SeatSkin)))
 			&& !(Entry.FactionId == FName(TEXT("通用单位"))
 				&& !Entry.ObjectPath.Contains(TEXT("/Skins/"), ESearchCase::IgnoreCase)))
 		{
@@ -1004,11 +1006,16 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 					const FString UnitGroupId = bHasGenericCategory
 						? EntryFamilyName
 						: Entry.FactionId.ToString() + TEXT("|") + EntryModelName;
-					if (AddedFamilyNames.Contains(UnitGroupId))
-					{
-						continue;
-					}
-					AddedFamilyNames.Add(UnitGroupId);
+			if (TPair<int32, UMassBattleGalleryUnitButton*>* Existing = FamilyButtons.Find(UnitGroupId))
+			{
+				if (!FactionFilter.IsNone() && Entry.FactionId == FactionFilter
+					&& Catalog[Existing->Key].FactionId != FactionFilter)
+				{
+					Existing->Value->InitializeForCatalogIndex(Index);
+					Existing->Key = Index;
+				}
+				continue;
+			}
 					FString ModelLabel = bHasGenericCategory
 						? CategoryLabel.ToString()
 						: Entry.DisplayName.ToString();
@@ -1072,6 +1079,7 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 		{
 			ScrollSlot->SetPadding(FMargin(0.0f, GalleryRowSpacing));
 		}
+		FamilyButtons.Emplace(UnitGroupId, TPair<int32, UMassBattleGalleryUnitButton*>(Index, Button));
 		++VisibleCount;
 	}
 
@@ -1127,7 +1135,8 @@ void UMassBattleUnitGalleryWidget::RebuildBehaviorList()
 		EMassBattleGalleryBehavior::Appear,
 		EMassBattleGalleryBehavior::Attack,
 		EMassBattleGalleryBehavior::Hit,
-		EMassBattleGalleryBehavior::Death
+		EMassBattleGalleryBehavior::Death,
+		EMassBattleGalleryBehavior::Other
 	};
 
 	for (const EMassBattleGalleryBehavior Behavior : Behaviors)
@@ -1145,52 +1154,27 @@ void UMassBattleUnitGalleryWidget::RebuildBehaviorList()
 			}
 		}
 
-		if (Behavior == EMassBattleGalleryBehavior::Hit
-			|| (Behavior == EMassBattleGalleryBehavior::Attack && ValidSlots.IsEmpty()))
+		const bool bCombatPreview = Behavior == EMassBattleGalleryBehavior::Attack
+			&& Unit && Unit->Attack.bEnable;
+		if (ValidSlots.IsEmpty() && !bCombatPreview)
 		{
-			AddBehaviorButton(BehaviorList,
-				Behavior == EMassBattleGalleryBehavior::Hit
-					? NSLOCTEXT("MassBattleUnitGallery", "ApplyHit", "受击一次")
-					: NSLOCTEXT("MassBattleUnitGallery", "IssueAttack", "攻击目标"),
-				static_cast<int32>(Behavior) * 100 + 1,
-				Stage && Stage->IsBehaviorPreviewActive() && Stage->GetCurrentBehavior() == Behavior);
-			continue;
-		}
-		if (ValidSlots.IsEmpty())
-		{
-			AddText(BehaviorList,
-				NSLOCTEXT("MassBattleUnitGallery", "BehaviorMissing", "未配置"),
-				10, MutedTextColor);
 			continue;
 		}
 
-		UExpandableArea* BehaviorArea = WidgetTree->ConstructWidget<UExpandableArea>(
-			UExpandableArea::StaticClass(),
-			*FString::Printf(TEXT("BehaviorArea_%d"), static_cast<int32>(Behavior)));
-		BehaviorArea->SetIsExpanded(false);
-		UVerticalBox* Header = WidgetTree->ConstructWidget<UVerticalBox>(
-			UVerticalBox::StaticClass(),
-			*FString::Printf(TEXT("BehaviorHeader_%d"), static_cast<int32>(Behavior)));
-		AddText(Header, FText::Format(
-			NSLOCTEXT("MassBattleUnitGallery", "BehaviorGroupFormat", "{0} · {1} 个动画变体"),
-			GetMassBattleGalleryBehaviorText(Behavior),
-			FText::AsNumber(ValidSlots.Num())),
-			12, TextColor, true);
 		const int32 RandomCommand = static_cast<int32>(Behavior) * 100
 			+ static_cast<int32>(EMassBattleGalleryPlaybackMode::Random) * 10;
-		AddBehaviorButton(Header,
-			NSLOCTEXT("MassBattleUnitGallery", "BehaviorRandomDefault", "随机播放"),
-			RandomCommand,
-			Stage && Stage->IsBehaviorPreviewActive() && Stage->GetCurrentBehavior() == Behavior
-				&& Stage->GetCurrentPlaybackMode() == EMassBattleGalleryPlaybackMode::Random);
-		BehaviorArea->SetContentForSlot(TEXT("Header"), Header);
+		const bool bExpanded = ExpandedBehavior == static_cast<int32>(Behavior);
+		AddBehaviorButton(BehaviorList,
+			GetMassBattleGalleryBehaviorText(Behavior), RandomCommand, bExpanded);
+		if (ValidSlots.IsEmpty())
+		{
+			continue;
+		}
 
-		UVerticalBox* Details = WidgetTree->ConstructWidget<UVerticalBox>(
-			UVerticalBox::StaticClass(),
+		UHorizontalBox* Details = WidgetTree->ConstructWidget<UHorizontalBox>(
+			UHorizontalBox::StaticClass(),
 			*FString::Printf(TEXT("BehaviorDetails_%d"), static_cast<int32>(Behavior)));
-		AddText(Details,
-			NSLOCTEXT("MassBattleUnitGallery", "SpecifiedAnimation", "指定动画"),
-			10, MutedTextColor);
+		Details->SetVisibility(bExpanded ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 		for (int32 VariantIndex = 0; VariantIndex < ValidSlots.Num(); ++VariantIndex)
 		{
 			const int32 SlotIndex = ValidSlots[VariantIndex];
@@ -1202,23 +1186,14 @@ void UMassBattleUnitGalleryWidget::RebuildBehaviorList()
 				&& Stage->GetCurrentBehavior() == Behavior
 				&& Stage->GetCurrentPlaybackMode() == EMassBattleGalleryPlaybackMode::RepeatOne
 				&& Stage->GetCurrentBehaviorSlot() == SlotIndex;
-			AddBehaviorButton(Details, FText::Format(
-				NSLOCTEXT("MassBattleUnitGallery", "BehaviorVariantFormat", "{0} {1} · 播放结束后循环"),
-				GetMassBattleGalleryBehaviorText(Behavior),
-				FText::AsNumber(VariantIndex + 1)),
+			UVerticalBox* VariantColumn = WidgetTree->ConstructWidget<UVerticalBox>();
+			Details->AddChildToHorizontalBox(VariantColumn);
+			AddBehaviorButton(VariantColumn, FText::AsNumber(VariantIndex + 1),
 				EncodedCommand,
 				bSelected);
 		}
 
-		const int32 SequentialCommand = static_cast<int32>(Behavior) * 100
-			+ static_cast<int32>(EMassBattleGalleryPlaybackMode::Sequential) * 10;
-		AddBehaviorButton(Details,
-			FText::Format(NSLOCTEXT("MassBattleUnitGallery", "BehaviorSequentialFormat", "{0} · 顺序循环全部变体"), GetMassBattleGalleryBehaviorText(Behavior)),
-			SequentialCommand,
-			Stage && Stage->IsBehaviorPreviewActive() && Stage->GetCurrentBehavior() == Behavior
-				&& Stage->GetCurrentPlaybackMode() == EMassBattleGalleryPlaybackMode::Sequential);
-		BehaviorArea->SetContentForSlot(TEXT("Body"), Details);
-		if (UVerticalBoxSlot* AreaSlot = BehaviorList->AddChildToVerticalBox(BehaviorArea))
+		if (UVerticalBoxSlot* AreaSlot = BehaviorList->AddChildToVerticalBox(Details))
 		{
 			AreaSlot->SetPadding(FMargin(0.0f, GalleryRowSpacing));
 		}
@@ -1251,7 +1226,7 @@ void UMassBattleUnitGalleryWidget::RefreshDetails()
 			if (Catalog.IsValidIndex(PrimaryCatalogIndex))
 			{
 				const FMassBattleGalleryUnitEntry& Entry = Catalog[PrimaryCatalogIndex];
-				const FString FamilyPath = Entry.FamilyId.ToString();
+				const FString FamilyPath = Entry.FamilyId.IsNone() ? FString() : Entry.FamilyId.ToString();
 				FString FamilyName;
 				FString ModelKey;
 				const bool bHasModelKey = FamilyPath.Split(TEXT("|"), &FamilyName, &ModelKey);
@@ -1292,9 +1267,9 @@ void UMassBattleUnitGalleryWidget::RefreshDetails()
 			NSLOCTEXT("MassBattleUnitGallery", "PlayerUnitStats",
 				"<Header>作战参数</>\n生命  <Variable>{0}</>\n"
 				"攻击力  <Variable>{1}</>\n"
-				"射程  <Variable>{2}</> 格\n"
+				"射程  <Variable>{2}</>\n"
 				"攻击间隔  <Variable>{3}</> 秒\n"
-				"移动速度  <Variable>{4}</> 格/秒"),
+				"移动速度  <Variable>{4}</>"),
 			FText::AsNumber(Primary->Health.Maximum, &NumberFormat),
 			FText::AsNumber(Primary->Damage.Damage, &NumberFormat),
 			FText::AsNumber(Primary->Attack.Range / 16.0f, &NumberFormat),
@@ -1582,6 +1557,7 @@ void UMassBattleUnitGalleryWidget::HandleBehaviorCommand(const int32 EncodedComm
 		static_cast<int32>(EMassBattleGalleryPlaybackMode::RepeatOne),
 		static_cast<int32>(EMassBattleGalleryPlaybackMode::Random));
 	const int32 SlotIndex = Remainder % 10 - 1;
+	ExpandedBehavior = BehaviorValue;
 	Stage->PlayBehavior(
 		static_cast<EMassBattleGalleryBehavior>(BehaviorValue),
 		SlotIndex,
@@ -1643,17 +1619,17 @@ void UMassBattleUnitGalleryWidget::ReturnToMainPage()
 const TArray<TPair<FName, FText>>& UMassBattleUnitGalleryWidget::GetFactionDirectoryOptions() const
 {
 	static const TArray<TPair<FName, FText>> Options = {
-		TPair<FName, FText>(NAME_None, NSLOCTEXT("MassBattleUnitGallery", "FactionDefault", "默认 · 全部")),
-		TPair<FName, FText>(FName(TEXT("英国单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionBritain", "英国")),
-		TPair<FName, FText>(FName(TEXT("法国单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionFrance", "法国")),
-		TPair<FName, FText>(FName(TEXT("德国单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionGermany", "德国")),
-		TPair<FName, FText>(FName(TEXT("日本单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionJapan", "日本")),
-		TPair<FName, FText>(FName(TEXT("通用单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionGeneral", "通用")),
-		TPair<FName, FText>(FName(TEXT("美国单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionUnitedStates", "美国")),
-		TPair<FName, FText>(FName(TEXT("苏联单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionSoviet", "苏联")),
-		TPair<FName, FText>(FName(TEXT("中国单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionChina", "中国")),
-		TPair<FName, FText>(FName(TEXT("意大利单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionItaly", "意大利"))
-	};
+			TPair<FName, FText>(NAME_None, NSLOCTEXT("MassBattleUnitGallery", "FactionDefault", "默认 · 全部")),
+			TPair<FName, FText>(FName(TEXT("英国单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionBritain", "英国")),
+			TPair<FName, FText>(FName(TEXT("法国单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionFrance", "法国")),
+			TPair<FName, FText>(FName(TEXT("德国单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionGermany", "德国")),
+			TPair<FName, FText>(FName(TEXT("日本单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionJapan", "日本")),
+			TPair<FName, FText>(FName(TEXT("通用单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionGeneral", "通用")),
+			TPair<FName, FText>(FName(TEXT("美国单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionUnitedStates", "美国")),
+			TPair<FName, FText>(FName(TEXT("苏联单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionSoviet", "苏联")),
+			TPair<FName, FText>(FName(TEXT("中国单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionChina", "中国")),
+			TPair<FName, FText>(FName(TEXT("意大利单位")), NSLOCTEXT("MassBattleUnitGallery", "FactionItaly", "意大利"))
+		};
 	return Options;
 }
 

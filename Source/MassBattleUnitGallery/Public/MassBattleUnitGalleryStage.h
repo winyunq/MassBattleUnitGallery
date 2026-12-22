@@ -211,6 +211,7 @@ private:
 	float CurrentUnitDistance = 0.0f;
 	float RepeatCountdown = -1.0f;
 	float StatusAccumulator = 0.0f;
+	int32 LastDiagnosticShot = 0;
 	float FixedStageDiagnosticAccumulator = 0.0f;
 	float SandbagMotionPhase = 0.0f;
 	float DisplaySurfaceHeight = 24.0f;

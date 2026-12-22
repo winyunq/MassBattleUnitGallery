@@ -10,7 +10,7 @@ UMassBattleUnitGallerySettings::UMassBattleUnitGallerySettings()
 		TEXT("/Game/Unit/Actor/Army/Artillery/Soviet/MCPGenerated/Soviet_SU_152/Soviet_SU_152.Soviet_SU_152")
 	};
 	DefaultPrimaryUnit = TSoftObjectPtr<UMassBattleAgentConfigDataAsset>(FSoftObjectPath(
-		TEXT("/Game/Unit/Actor/Army/Tank/Common/Gen_Common_Tank_ImprovedModel_Handpainted/Common_Tank_ImprovedModel_Handpainted.Common_Tank_ImprovedModel_Handpainted")));
+		TEXT("/Game/Unit/Common/TankFactory/MediumTank/ImprovedMediumTank/Unit.Unit")));
 	GallerySandbagUnit = TSoftObjectPtr<UMassBattleAgentConfigDataAsset>(FSoftObjectPath(
 		TEXT("/MassBattleUnitGallery/Units/AgentConfig_GalleryInvisibleSandbag.AgentConfig_GalleryInvisibleSandbag")));
 	GalleryWidgetClass = TSoftClassPtr<UMassBattleUnitGalleryWidget>(FSoftObjectPath(

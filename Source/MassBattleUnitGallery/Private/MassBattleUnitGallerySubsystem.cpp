@@ -108,6 +108,7 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 			TEXT("/Game/UI/HeadUpDisplay/UnitGallery/ST_UnitDescriptions.ST_UnitDescriptions") );
 
 	const UMassBattleUnitGallerySettings* Settings = GetDefault<UMassBattleUnitGallerySettings>();
+	const URTSInputPanelSettings* ProtocolSettings = RTSUnitTypeProtocol::GetSettings();
 		const TMap<FName, FName> GalleryTaxonomyByTypeKey = {
 				{ FName(TEXT("Mass.China.Structure.Defense.MachineGunBunker")), FName(TEXT("机枪碉堡")) },
 								{ FName(TEXT("Mass.China.Structure.Defense.AntiTankBunker")), FName(TEXT("反坦克碉堡")) },
@@ -259,13 +260,27 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 			continue;
 		}
 
+		const FString ObjectPath = Asset.GetObjectPathString();
+		const bool bIsSkin = ObjectPath.Contains(TEXT("/Skins/"), ESearchCase::IgnoreCase);
+		const FRTSMassUnitTypeProtocol* UnitProtocol = RTSUnitTypeProtocol::FindByNetworkKeyOrSubType(
+			ProtocolSettings,
+			FName(*ObjectPath),
+			bIsSkin ? INDEX_NONE : Unit->SubType.Index);
+		if (bIsSkin && !UnitProtocol)
+		{
+			UE_LOG(LogMassBattleUnitGalleryCatalog, Warning,
+				TEXT("Skin has no unit protocol for its asset path: %s"), *ObjectPath);
+			continue;
+		}
+
 		FMassBattleGalleryUnitEntry& Entry = Catalog.AddDefaulted_GetRef();
 		Entry.DisplayName = GetMassBattleGalleryUnitDisplayName(Unit);
 		 const FString NameKey = TEXT("Name.") + Unit->GetName();
 				if (UnitTexts && UnitTexts->GetStringTable()->FindEntry(FTextKey(NameKey)).IsValid())
 				{
 					Entry.DisplayName = FText::FromStringTable(UnitTexts->GetStringTableId(), NameKey);
-				} Entry.ObjectPath = Asset.GetObjectPathString();
+				}
+		Entry.ObjectPath = ObjectPath;
 		// The browser is a player-facing catalog, not an asset browser.  Only a
 		// faction is a useful directory distinction; all implementation folders
 		// collapse into the single generic-unit directory.
@@ -276,10 +291,7 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 				if (UnitTexts && UnitTexts->GetStringTable()->FindEntry(FTextKey(FactionKey)).IsValid())
 				{
 					Entry.FactionName = FText::FromStringTable(UnitTexts->GetStringTableId(), FactionKey);
-				} const FRTSMassUnitTypeProtocol* UnitProtocol = RTSUnitTypeProtocol::FindByNetworkKeyOrSubType(
-			RTSUnitTypeProtocol::GetSettings(),
-			FName(*Entry.ObjectPath),
-			Unit->SubType.Index);
+				}
 		if (UnitProtocol)
 		{
 			const FName UnitClass = UnitProtocol->UnitTypeTag.IsValid()
@@ -338,6 +350,7 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 				}
 			}
 			if (Entry.FactionId == FName(TEXT("通用单位"))
+				&& !Entry.FamilyId.IsNone()
 				&& UnitProtocol->DisplayName.TrimStartAndEnd().StartsWith(TEXT("通用_")))
 			{
 				FString GenericDisplayName = Entry.FamilyId.ToString();
@@ -530,6 +543,10 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 			Entry.TechnologyId = FName(TEXT("RTS.Production.VehicleFactory"));
 			Entry.TechnologyName = NSLOCTEXT("MassBattleUnitGallery", "RocketArtilleryLine", "火箭炮");
 		}
+		if (Entry.TechnologyName.IsEmpty())
+		{
+			Entry.TechnologyName = NSLOCTEXT("MassBattleUnitGallery", "OtherLine", "其他");
+		}
 		Entry.Unit = TSoftObjectPtr<UMassBattleAgentConfigDataAsset>(FSoftObjectPath(Entry.ObjectPath));
 		Entry.AttackRange = Unit->Attack.Range;
 		Entry.MoveSpeed = Unit->Move.XY.MoveSpeed;
@@ -546,6 +563,25 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 		{
 			return !A.bInternalTestAsset;
 		}
+		static const TArray<FName> ProductionOrder = {
+			FName(TEXT("RTS.Production.Barracks")),
+			FName(TEXT("RTS.Production.TankFactory")),
+			FName(TEXT("RTS.Production.VehicleFactory")),
+			FName(TEXT("RTS.Production.Airfield")),
+			FName(TEXT("RTS.Production.Shipyard")),
+		};
+		const int32 ProducerA = ProductionOrder.IndexOfByKey(A.TechnologyId);
+		const int32 ProducerB = ProductionOrder.IndexOfByKey(B.TechnologyId);
+		if (ProducerA != ProducerB)
+		{
+			return ProducerB == INDEX_NONE || (ProducerA != INDEX_NONE && ProducerA < ProducerB);
+		}
+		const int32 LineOrder = A.TechnologyName.CompareTo(B.TechnologyName);
+		if (LineOrder != 0)
+		{
+			return LineOrder < 0;
+		}
+
 		const FString FamilyA = A.FamilyId.ToString();
 		const FString FamilyB = B.FamilyId.ToString();
 		const auto GetTechnologyStage = [](const FString& Family)

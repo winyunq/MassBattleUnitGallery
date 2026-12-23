@@ -2,18 +2,10 @@
 
 `MassBattleUnitGallery` 是 MassBattleFrame 的单位展示与行为测试前端，不包含第二套单位实现。
 
-## 在浏览器查看架构
-
-在工程根目录双击 `Open_UnitGallery_Architecture.cmd`。程序读取本插件的源码，生成并打开中文开发者首页。点击首页的接口名称可查看参数和调用关系。生成过程只写入本地 `Saved/Documentation/Website`。
-
-首次使用需要 Python 3 和 [WinyunqCodeSytle 的 UnrealEngine5 分支](https://github.com/winyunq/WinyunqCodeSytle/tree/UnrealEngine5)。在该工具目录执行 `Install-Windows.cmd`。工具可放在工程旁或 `%USERPROFILE%/Tools` 下，也可设置 `WINYUNQ_CODESTYLE_ROOT` 指向其仓库。已有构建也可将工具和配套的 Doxygen 放到 PATH。
-
-独立使用本插件时运行 `python OpenGalleryArchitecture.py`。传入 `--no-open` 可只生成网页。直接在 MCP 调用 Configure 时，将项目根目录设为 `Plugins/MassBattleUnitGallery`，使用 `action=generate_website`、`audience=developer`、`publish=false`。
-
 ## 运行链路
 
 1. 左侧目录只枚举 `UMassBattleAgentConfigDataAsset`。
-2. 图鉴通过 MassBattleFrame 的 `SpawnAgentsByConfigRectangular` 创建并持有展示单位和专用沙袋。每帧只创建最后选择的一对实体。切换前先取消旧实体待执行的模型绑定，解绑并归还已无其他绑定的模型，再提交旧实体的删除请求。沙袋资产缺失时显示配置错误。
+2. 图鉴通过 MassBattleFrame 的 `SpawnAgentsByConfigRectangular` 创建并持有展示单位和专用沙袋。点击立即高亮。Mass 逻辑帧开始时只解析最后选择的单位，选择未变时保留当前实体。换单位时取消旧绑定请求，由 Mass 的 ActorRecycleQueue 回收旧模型，随后移除旧实体。沙袋资产缺失时显示配置错误。
 3. 展示单位在原地播放动作，靶子固定在正前方并与单位同高。攻击时向 Mass 指定现有的沙袋实体。追击任务仅用于双单位实验室。
 4. 图鉴使用瞬态配置副本，MassBattleFrame 负责动画推进、攻击、特效和声音。单位源资产与对局实体保持原配置。
 
@@ -28,15 +20,19 @@
 - 目录会自动扫描项目及 MassBattle 插件中的全部 `AgentConfig`，并归并为“通用单位”或明确阵营目录（如“日本单位”“英国单位”）；不会把资产所在的每个制作文件夹当成目录。单位行优先显示资产中可用的 `Name`、`DisplayName` 或 `UnitName`，不存在这些字段时就显示 `.uasset` 的准确文件名。完整资源路径、`ATK`、`MOVE`、`UNIT`、射程和移速仍可用于文本检索；MassBattleFrame 没有“视野”图鉴字段。
 - 右侧基础属性与 RTS HUD 保持同一语义：生命、基础伤害、普通伤害减免、射程、攻击间隔、移动速度和当前状态。
 - 点动作名称随机循环，点编号固定循环对应变体。每类最多 8 段动画。编号按钮只在首次打开时创建，换单位后按有效动画数组显示或折叠。受击、移动、出现、坠落、死亡、待机和附加动作由 Mass 原生蒙太奇播放。攻击动作在每轮由 Mass 选择，固定预览只在图鉴副本中保留选定的动画。
-- 图鉴保存上次选择的单位、动作、动画编号、播放模式和镜头角度。进入图鉴默认使用项目配置的主单位，已保存的选择优先。
+- 退出图鉴时保存上次选择的单位、动作、动画编号、播放模式和镜头角度。进入图鉴默认使用项目配置的主单位，已保存的选择优先。
 
-新版界面是可在 UMG Designer 中继续维护的真实 `WBP_MassBattleUnitGallery_Adaptive`，父类只负责 MassBattleFrame 数据和交互绑定。根节点和设计面均铺满视口，水平/垂直容器以 Auto/Fill 分配空间，因此左目录固定贴左、右行为面板固定贴右，中央区域随分辨率伸缩，不再依赖 1600×900 固定设计尺寸。静态文字、搜索框、目录下拉框以及运行时生成的单位/行为条目统一使用同一字体和 26 号基线字号；底部居中状态条默认折叠，避免遮挡单位展示。原 `WBP_MassBattleUnitGallery` 仍保留，便于比较或继续使用旧风格。
+工程通过 GalleryWidgetClass 使用 `/Game/UI/HeadUpDisplay/UnitGallery/WBP_UnitGallery_Adaptive`，父类只负责 MassBattleFrame 数据和交互绑定。根节点和设计面均铺满视口，水平/垂直容器以 Auto/Fill 分配空间，因此左目录固定贴左、右行为面板固定贴右，中央区域随分辨率伸缩，不再依赖 1600×900 固定设计尺寸。静态文字、搜索框、目录下拉框以及运行时生成的单位/行为条目统一使用同一字体和 26 号基线字号；底部居中状态条默认折叠，避免遮挡单位展示。原 `WBP_MassBattleUnitGallery` 仍保留，便于比较或继续使用旧风格。
 
 界面当前只显示中文，不再把中英文同时拼在一条文字里。C++ 文本与两个 UMG 资产的静态文本均保留稳定的 `FText/NSLOCTEXT` 命名空间和键；插件已声明独立 Localization Target，可为其他文化生成 `.locres` 翻译包。
 
 图鉴仅负责关卡展示、通过现有 MassBattleFrame 刷兵接口创建自身展示实体并下达命令。选择 Attack 后，正式单位自己的 `Attack.SpawnFx`、`Attack.SpawnProjectile` 或内嵌 `MBSTMobileFireShared.ProjectileConfig` 进入 MassBattleFrame 原有链路。修改 MobileFire Profile 的资产引用不会自动刷新单位已内嵌的配置；视觉绑定必须同时核对实际刷兵使用的内嵌引用。图鉴不另行播放、调度或实现批处理特效。
 
+架构说明随源码维护在 `MassBattleUnitGallery.h`，由 WinyunqCodeSytle 的 UnrealEngine5 分支直接读取插件源码。首页的函数引用对应选择、提交、回收和取景入口。
+
 ## 命令行验证
+
+在开发版客户端打开图鉴关卡并带上 `-MassBattleGalleryNoSave`，保持游戏窗口在前台。通过 `Automation RunTests MassBattle.UnitGallery.LiveSwitch` 验证真实搜索框、鼠标命中、按钮对象、同帧连点、旧实体与模型回收以及取景中心。该测试使用主工程的单位资产。
 
 `-MassBattleGalleryAttack -MassBattleGalleryDiagnostics` 会让图鉴关卡进入 Attack 状态，并输出展示实体与攻击状态。
 

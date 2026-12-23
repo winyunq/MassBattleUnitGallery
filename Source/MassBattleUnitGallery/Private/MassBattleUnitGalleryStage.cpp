@@ -13,7 +13,6 @@
 #include "Engine/TextureCube.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
-#include "EngineUtils.h"
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Fragments/Animation.h"
@@ -78,36 +77,19 @@ namespace
 		return FMath::Max(0.75f * Range, 1.35f * UnitSize);
 	}
 
-	AActor* UnbindPreviewActor(FVisualizing& Binding, const FEntityHandle& Entity)
+	// Mass owns both sides of the actor binding. Only the agent subsystem may
+	// deinitialize a bound component or insert its actor in the pool.
+	void QueuePreviewRecycle(FVisualizing& Binding, const FEntityHandle& Entity, int32 UID,
+		TQueue<FAgentSpawnRequest, EQueueMode::Mpsc>& Recycles)
 	{
-		if (!Binding.bIsBindingActorSwappable)
+		if (Binding.bIsBindingActorSwappable)
 		{
-			return nullptr;
-		}
-
-		// A queued LOD bind can run before the next destroy pass, even for a disabled
-		// entity. Cancel it on this runtime fragment, leaving the source config alone.
-		Binding.BindingActorClassPtr = nullptr;
-		AActor* Actor = Binding.BindingActorPtr.Get();
-		UMassBattleAgentComponent* Component = Binding.BindingComponentPtr.Get();
-		if (!IsValid(Actor) || !IsValid(Component) || Component->GetOwner() != Actor
-			|| Component->GetEntityHandle() != Entity)
-		{
-			return nullptr;
-		}
-
-		// The stage can retire a model between Mass's bind and destroy subframes.
-		// Unbind while the handle is live so a later recycle cannot miss the actor.
-		Component->DeinitializeFromEntity();
-		for (const UMassBattleAgentComponent* Other : TInlineComponentArray<UMassBattleAgentComponent*>(Actor))
-		{
-			if (IsValid(Other) && Other->GetEntityHandle().IsSet())
+			Binding.BindingActorClassPtr = nullptr;
+			if (Binding.BindingActorPtr)
 			{
-				return nullptr;
+				Recycles.Enqueue(FAgentSpawnRequest{Entity, UID});
 			}
 		}
-		Actor->SetActorHiddenInGame(true);
-		return Actor;
 	}
 
 	void ConfigureGalleryUnit(UMassBattleAgentConfigDataAsset& Preview)
@@ -231,7 +213,7 @@ namespace
 AMassBattleUnitGalleryStage::AMassBattleUnitGalleryStage()
 {
 	PrimaryActorTick.bCanEverTick = true;
-	// Process the latest selection and montage completion after the simulation.
+	// Actor tick is reserved for optional diagnostics. Mass supplies the preview clock.
 	PrimaryActorTick.TickInterval = 0.0f;
 	PrimaryActorTick.TickGroup = TG_PostUpdateWork;
 	PrimaryActorTick.EndTickGroup = TG_PostUpdateWork;
@@ -319,17 +301,30 @@ void AMassBattleUnitGalleryStage::BeginPlay()
 		false,
 		nullptr,
 		ETeleportType::TeleportPhysics);
+	SetActorTickEnabled(FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics")));
 	ApplyStageMaterials();
 	if (InitializeReferencePreview())
 	{
 		return;
 	}
+	// This delegate runs before the agent binding and recycling queues are drained.
+	UMassBattleSubsystem* Battle = UMassBattleSubsystem::GetPtr(this);
+	if (!Battle)
+	{
+		SetStatus(NSLOCTEXT("MassBattleUnitGallery", "MissingBattle", "图鉴关卡未启动 MassBattle。"));
+		return;
+	}
+	Battle->MassBattleTick.AddUniqueDynamic(this, &AMassBattleUnitGalleryStage::HandleMassBattleTick);
 	CatalogSubsystem = GetGameInstance() ? GetGameInstance()->GetSubsystem<UMassBattleUnitGallerySubsystem>() : nullptr;
 	InitializeSelection();
 }
 
 void AMassBattleUnitGalleryStage::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (UMassBattleSubsystem* Battle = UMassBattleSubsystem::GetPtr(this))
+	{
+		Battle->MassBattleTick.RemoveDynamic(this, &AMassBattleUnitGalleryStage::HandleMassBattleTick);
+	}
 	SaveSessionState();
 	DestroyCurrentMassUnits();
 	if (ReferenceSkeletalMeshActor)
@@ -347,70 +342,6 @@ void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 	{
 		return;
 	}
-	if (bWaitingForCatalog && CatalogSubsystem)
-	{
-		// Discovery can still be running during both BeginPlay and NativeConstruct.
-		// Finish it without requiring a change to the search box.
-		CatalogSubsystem->RefreshCatalog();
-		if (!CatalogSubsystem->IsCatalogReady())
-		{
-			return;
-		}
-		InitializeSelection();
-	}
-
-	// Consume the last selection once after Mass finishes the frame, including rapid clicks.
-	if (bPreviewRebuildScheduled)
-	{
-		bPreviewRebuildScheduled = false;
-		RebuildPreviewEntities(PendingAction);
-		return;
-	}
-
-	if (bBehaviorPreviewActive
-		&& CurrentBehavior == EMassBattleGalleryBehavior::Attack
-		&& CurrentAction == EMassBattleGalleryAction::CombatAttack)
-	{
-		if (SecondaryEntity.IsSet() && !IsEntityAlive(SecondaryEntity))
-		{
-			// Only the laboratory uses a repeat delay when the target expires.
-			if (ViewMode == EMassBattleGalleryViewMode::Gallery)
-			{
-				RequestPreviewRebuild(EMassBattleGalleryAction::CombatAttack);
-				return;
-			}
-			if (RepeatCountdown < 0.0f)
-			{
-				RepeatCountdown = GetDefault<UMassBattleUnitGallerySettings>()->RepeatDelay;
-				SetStatus(NSLOCTEXT("MassBattleUnitGallery", "RepeatWaiting", "沙袋单位已结束，准备重建攻击测试。"));
-			}
-			else
-			{
-				RepeatCountdown -= DeltaSeconds;
-				if (RepeatCountdown <= 0.0f)
-				{
-					RequestPreviewRebuild(EMassBattleGalleryAction::CombatAttack);
-				}
-			}
-		}
-		else
-		{
-			RepeatCountdown = -1.0f;
-		}
-	}
-
-	if (bPendingBehaviorStart || bAwaitingBehaviorCompletion)
-	{
-		AdvanceBehaviorPreview();
-	}
-
-	StatusAccumulator += DeltaSeconds;
-	if (StatusAccumulator >= 0.25f)
-	{
-		StatusAccumulator = 0.0f;
-		UpdateRuntimeStatus();
-	}
-
 	if (FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics")))
 	{
 		if (auto* Bound = UMassBattleAgentComponent::GetComponentFromEntityHandle(this, PrimaryEntity))
@@ -789,18 +720,17 @@ void AMassBattleUnitGalleryStage::SetPrimaryUnit(UMassBattleAgentConfigDataAsset
 	{
 		return;
 	}
+	QueuedPrimary.Reset();
 	PrimaryUnit = NewUnit;
 	bBehaviorPreviewActive = true;
-	for (TActorIterator<AMassBattleUnitGalleryPawn> It(GetWorld()); It; ++It)
+	if (AMassBattleUnitGalleryPawn* Pawn = GalleryPawn.Get())
 	{
-		It->ResetZoom();
-		break;
+		Pawn->ResetZoom();
 	}
 	if (ViewMode == EMassBattleGalleryViewMode::Gallery)
 	{
 		SecondaryUnit = GallerySandbagUnit;
 	}
-	SaveSessionState();
 	RequestPreviewRebuild(LastSelectedAction);
 }
 
@@ -810,9 +740,9 @@ void AMassBattleUnitGalleryStage::SetSecondaryUnit(UMassBattleAgentConfigDataAss
 	{
 		return;
 	}
+	QueuedSecondary.Reset();
 	SecondaryUnit = NewUnit;
 	LaboratorySecondaryUnit = NewUnit;
-	SaveSessionState();
 	RequestPreviewRebuild(LastSelectedAction);
 }
 
@@ -824,7 +754,6 @@ void AMassBattleUnitGalleryStage::SwapUnits()
 	}
 	Swap(PrimaryUnit, SecondaryUnit);
 	LaboratorySecondaryUnit = SecondaryUnit;
-	SaveSessionState();
 	RequestPreviewRebuild(LastSelectedAction);
 }
 
@@ -838,6 +767,7 @@ void AMassBattleUnitGalleryStage::SetViewMode(const EMassBattleGalleryViewMode N
 	{
 		LaboratorySecondaryUnit = SecondaryUnit;
 	}
+	QueuedSecondary.Reset();
 	ViewMode = NewViewMode;
 	if (ViewMode == EMassBattleGalleryViewMode::Gallery)
 	{
@@ -847,7 +777,6 @@ void AMassBattleUnitGalleryStage::SetViewMode(const EMassBattleGalleryViewMode N
 	{
 		SecondaryUnit = LaboratorySecondaryUnit ? LaboratorySecondaryUnit : PrimaryUnit;
 	}
-	SaveSessionState();
 	RequestPreviewRebuild(LastSelectedAction);
 }
 
@@ -883,6 +812,9 @@ void AMassBattleUnitGalleryStage::PlayBehavior(
 		return;
 	}
 
+	const bool bAnimationOnly = ViewMode == EMassBattleGalleryViewMode::Gallery
+		&& CurrentAction == EMassBattleGalleryAction::Idle
+		&& Behavior != EMassBattleGalleryBehavior::Attack && PendingChange != EPreviewChange::Pair;
 	CurrentBehavior = Behavior;
 	CurrentPlaybackMode = PlaybackMode;
 	CurrentBehaviorSlot = SlotIndex;
@@ -890,7 +822,11 @@ void AMassBattleUnitGalleryStage::PlayBehavior(
 	LastSelectedAction = Behavior == EMassBattleGalleryBehavior::Attack
 		? EMassBattleGalleryAction::CombatAttack
 		: EMassBattleGalleryAction::Idle;
-	SaveSessionState();
+	if (bAnimationOnly)
+	{
+		PendingChange = EPreviewChange::Playback;
+		return;
+	}
 	RequestPreviewRebuild(LastSelectedAction);
 }
 
@@ -930,7 +866,6 @@ void AMassBattleUnitGalleryStage::SetAutoRepeat(const bool bEnabled)
 	// existing Blueprints, but no caller can accidentally turn looping off.
 	bAutoRepeat = true;
 	RepeatCountdown = -1.0f;
-	SaveSessionState();
 	OnStageChanged.Broadcast();
 }
 
@@ -940,36 +875,30 @@ void AMassBattleUnitGalleryStage::AddTurntableInput(const float YawDelta)
 	{
 		return;
 	}
-	for (TActorIterator<AMassBattleUnitGalleryPawn> It(GetWorld()); It; ++It)
+	if (AMassBattleUnitGalleryPawn* Pawn = GalleryPawn.Get())
 	{
-		It->AddOrbitInput(YawDelta, 0.0f);
-		break;
+		Pawn->AddOrbitInput(YawDelta, 0.0f);
 	}
-	SaveSessionState();
 }
 
 void AMassBattleUnitGalleryStage::ResetTurntable()
 {
-	for (TActorIterator<AMassBattleUnitGalleryPawn> It(GetWorld()); It; ++It)
+	if (AMassBattleUnitGalleryPawn* Pawn = GalleryPawn.Get())
 	{
-		It->ResetView();
-		break;
+		Pawn->ResetView();
 	}
-	SaveSessionState();
 }
 
 void AMassBattleUnitGalleryStage::RequestPreviewRebuild(const EMassBattleGalleryAction RequestedAction)
 {
-	// Keep the latest request. The next stage tick replaces the pair once.
+	// A new pair is committed only at the start of the next Mass logic frame.
 	LastSelectedAction = RequestedAction;
-	PendingAction = RequestedAction;
-	bPreviewRebuildScheduled = true;
+	PendingChange = EPreviewChange::Pair;
 }
 
 void AMassBattleUnitGalleryStage::RebuildPreviewEntities(const EMassBattleGalleryAction RequestedAction)
 {
 	LastSelectedAction = RequestedAction;
-	PendingAction = RequestedAction;
 	CurrentAction = EMassBattleGalleryAction::Idle;
 	RepeatCountdown = -1.0f;
 	bPendingBehaviorStart = false;
@@ -1050,7 +979,7 @@ void AMassBattleUnitGalleryStage::RebuildPreviewEntities(const EMassBattleGaller
 		CurrentBehaviorSlots = GetValidBehaviorSlots(CurrentBehavior);
 		CurrentBehaviorSlot = SelectVariant(CurrentBehaviorSlots, INDEX_NONE, CurrentPlaybackMode);
 		ActiveTargetTeam = ActivePrimaryTeam;
-		PendingAction = LastSelectedAction = EMassBattleGalleryAction::Idle;
+		LastSelectedAction = EMassBattleGalleryAction::Idle;
 	}
 
 	// Use the altitude Mass assigned at spawn for both endpoints from the first frame.
@@ -1111,15 +1040,9 @@ void AMassBattleUnitGalleryStage::DestroyCurrentMassUnits()
 			{
 				Visualize->bEnable = false;
 			}
-			if (FVisualizing* Binding = MassAPI->GetFragmentPtr<FVisualizing>(Entity))
+			if (FVisualizing* Binding = MassAPI->GetFragmentPtr<FVisualizing>(Entity); Agents && Binding)
 			{
-				if (AActor* Actor = UnbindPreviewActor(*Binding, Entity))
-				{
-					if (Agents)
-					{
-						Agents->ReturnActorToPool(Actor);
-					}
-				}
+				QueuePreviewRecycle(*Binding, Entity, UID, Agents->ActorRecycleQueue);
 			}
 			constexpr EEntityFlags Pending = static_cast<EEntityFlags>(EBattleFlags::PendingDestroy);
 			if (!MassAPI->HasFlag(Entity, Pending))
@@ -1223,7 +1146,7 @@ bool AMassBattleUnitGalleryStage::SupportsCombatPreview() const
 
 void AMassBattleUnitGalleryStage::FinishPreviewRebuild()
 {
-	CurrentAction = PendingAction;
+	CurrentAction = LastSelectedAction;
 	ApplyPassiveSandbagPolicy();
 	AnchorPrimaryEntityAtWorldOrigin();
 	if (FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics")))
@@ -1261,7 +1184,6 @@ void AMassBattleUnitGalleryStage::FinishPreviewRebuild()
 	{
 		StartBehaviorPreview();
 	}
-	SaveSessionState();
 	TryScheduleCommandLineScreenshot();
 	UpdateCameraFraming();
 	OnStageChanged.Broadcast();
@@ -1568,6 +1490,42 @@ TArray<int32> AMassBattleUnitGalleryStage::GetValidBehaviorSlots(const EMassBatt
 	return Slots;
 }
 
+bool AMassBattleUnitGalleryStage::TryPlayOnCurrentPair()
+{
+	if (!IsEntityAlive(PrimaryEntity) || !IsEntityAlive(SecondaryEntity))
+	{
+		return false;
+	}
+
+	UMassAPISubsystem* MassAPI = UMassAPISubsystem::GetPtr(this);
+	const FAnimShared* Bound = MassAPI->GetSharedFragmentPtr<FAnimShared>(PrimaryEntity);
+	const FAnimData* Requested = GetBehaviorAnimData(CurrentBehavior);
+	if (!Bound || !Requested)
+	{
+		return false;
+	}
+
+	// Numbered buttons within a category require no structural changes. On category
+	// changes, replace only this entity's reference to the immutable montage data.
+	if (!(Bound->AnimData.OtherAnimData == *Requested))
+	{
+		FAnimShared Animation = *Bound;
+		Animation.AnimData.OtherAnimData = *Requested;
+		if (!MassAPI->RemoveSharedFragment<FAnimShared>(PrimaryEntity)
+			|| !MassAPI->AddSharedFragment<FAnimShared>(PrimaryEntity, Animation))
+		{
+			return false;
+		}
+	}
+	CurrentBehaviorSlots = GetValidBehaviorSlots(CurrentBehavior);
+	CurrentBehaviorSlot = SelectVariant(CurrentBehaviorSlots, CurrentBehaviorSlot,
+		CurrentPlaybackMode == EMassBattleGalleryPlaybackMode::Random
+			? EMassBattleGalleryPlaybackMode::Random : EMassBattleGalleryPlaybackMode::RepeatOne);
+	StartBehaviorPreview();
+	OnStageChanged.Broadcast();
+	return true;
+}
+
 void AMassBattleUnitGalleryStage::StartBehaviorPreview()
 {
 	// Hit and Move are authored animation groups just like Idle. Neither should
@@ -1685,10 +1643,9 @@ void AMassBattleUnitGalleryStage::AdvanceBehaviorPreview()
 
 void AMassBattleUnitGalleryStage::UpdateCameraFraming() const
 {
-	for (TActorIterator<AMassBattleUnitGalleryPawn> It(GetWorld()); It; ++It)
+	if (AMassBattleUnitGalleryPawn* Pawn = GalleryPawn.Get())
 	{
-		It->FrameStage(GetStageFocusLocation(), GetStageFramingRadius());
-		break;
+		Pawn->FrameStage(GetStageFocusLocation(), GetStageFramingRadius());
 	}
 }
 
@@ -1940,12 +1897,21 @@ bool FGalleryRangePreviewTest::RunTest(const FString&)
 	TestTrue(TEXT("Short range still fits the model"), GalleryRadius(16.f, 80.f) >= 88.f);
 
 	FVisualizing Binding{};
+	TQueue<FAgentSpawnRequest, EQueueMode::Mpsc> Recycles;
+	const FEntityHandle Entity(FMassEntityHandle(3, 7));
 	Binding.BindingActorClassPtr = AActor::StaticClass();
-	UnbindPreviewActor(Binding, FEntityHandle());
+	QueuePreviewRecycle(Binding, Entity, 41, Recycles);
 	TestTrue(TEXT("Permanent bindings are untouched"), Binding.BindingActorClassPtr != nullptr);
 	Binding.bIsBindingActorSwappable = true;
-	TestNull(TEXT("Pending bind has no actor to recycle"), UnbindPreviewActor(Binding, FEntityHandle()));
+	QueuePreviewRecycle(Binding, Entity, 41, Recycles);
+	TestTrue(TEXT("Pending bind has no actor to recycle"), Recycles.IsEmpty());
 	TestTrue(TEXT("Retired preview cannot bind later"), Binding.BindingActorClassPtr == nullptr);
+	Binding.BindingActorPtr = GetMutableDefault<AActor>();
+	QueuePreviewRecycle(Binding, Entity, 41, Recycles);
+	FAgentSpawnRequest Request;
+	TestTrue(TEXT("One recycle request preserves handle, generation and UID"),
+		Recycles.Dequeue(Request) && FEntityHandle(Request.Entity) == Entity
+			&& Request.UniqueID == 41 && Recycles.IsEmpty());
 
 	UMassBattleAgentConfigDataAsset* Preview = NewObject<UMassBattleAgentConfigDataAsset>();
 	Preview->Move.XY.MoveSpeed = 0.f;

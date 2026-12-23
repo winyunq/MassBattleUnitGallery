@@ -19,6 +19,7 @@ public:
 	virtual void Deinitialize() override;
 
 private:
+	friend class FGallerySwitchCommand;
 	bool IsGalleryWorld(const UWorld& World) const;
 	void InitializeGallery();
 	void InitializeBatchFxRenderers(UWorld& World);

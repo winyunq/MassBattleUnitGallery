@@ -1,12 +1,6 @@
 # 本地源码备份清单
 
-## 图鉴控件与架构网页
-
-- `Source/MassBattleUnitGallery/Private/MassBattleUnitGalleryButtons.cpp` 和 Widget、Subsystem、Types 的声明与实现负责目录索引、按钮预留和复用。
-- `Source/MassBattleUnitGallery/Architecture.dox`、`GalleryArchitecture.svg`、`Docs/McpDocumentation.json` 及 Pawn、Stage 等接口注释用于生成架构首页和接口文档。
-- `OpenGalleryArchitecture.py` 是生成入口，使用方法见 README.md。生成结果位于 Saved，不提交缓存、工具或生成的网页。
-
-## 早期备份记录
+目的：保留图鉴原有数据和状态入口的维护源码，以及本次视频自动化所需的只读展示对象引用。
 
 2026-09-29 本地化维护：同类数量使用原生 NSLOCTEXT/Format，科技线继续优先使用既有 TechnologyName。共用字符串表及 Game 原生译文归主工程备份；本次不改变图鉴事件或刷新机制。
 
@@ -14,6 +8,9 @@
 
 | 仓库相对路径 | 用途 | 必须备份的原因 |
 |---|---|---|
+| `Source/MassBattleUnitGallery/Private/MassBattleUnitGalleryButtons.cpp` | 图鉴按钮 | 保存固定控件与目录容量管理 |
+| `Source/MassBattleUnitGallery/Private/MassBattleUnitGalleryPreview.cpp` | 图鉴选择 | 按 Mass 逻辑帧提交单位和动作 |
+| `Source/MassBattleUnitGallery/Private/Tests/MassBattleUnitGallerySwitchTest.cpp` | 关卡回归测试 | 验证搜索后点击、按钮复用和旧模型回收 |
 | `.gitignore` | 明确源码备份范围 | 关闭未列明的新文件自动跟踪 |
 | `GIT_BACKUP.md` | 备份清单 | 记录本次源码及外部依赖 |
 | `Source/MassBattleUnitGallery/Private/MassBattleUnitGallerySubsystem.cpp` | 既有目录分类、本体排序和型号文本入口 | 保留默认本体优先及旧碉堡归类，并从共用字符串表读取皮肤名称 |

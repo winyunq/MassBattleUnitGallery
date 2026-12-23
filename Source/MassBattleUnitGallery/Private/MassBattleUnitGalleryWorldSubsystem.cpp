@@ -87,6 +87,7 @@ void UMassBattleUnitGalleryWorldSubsystem::InitializeGallery()
 	if (GalleryPawn)
 	{
 		PlayerController->Possess(GalleryPawn);
+		PlayerController->SetViewTarget(GalleryPawn);
 		if (PreviousPawn && PreviousPawn != GalleryPawn)
 		{
 			PreviousPawn->Destroy();
@@ -113,7 +114,7 @@ void UMassBattleUnitGalleryWorldSubsystem::InitializeGallery()
 	if (GalleryPawn && Stage)
 	{
 		GalleryPawn->SetGalleryStage(Stage);
-		GalleryPawn->FrameStage(Stage->GetStageFocusLocation(), Stage->GetStageFramingRadius());
+		Stage->SetGalleryPawn(GalleryPawn);
 	}
 
 	TSubclassOf<UMassBattleUnitGalleryWidget> WidgetClass =

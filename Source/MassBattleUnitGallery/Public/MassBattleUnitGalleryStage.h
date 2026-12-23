@@ -7,6 +7,7 @@
 #include "MassBattleUnitGalleryStage.generated.h"
 
 class ASkeletalMeshActor;
+class AMassBattleUnitGalleryPawn;
 class UMassBattleAgentConfigDataAsset;
 class UMassBattleBPTaskAgentsChaseAttack;
 class UMassBattleUnitGallerySubsystem;
@@ -29,6 +30,12 @@ public:
 	AMassBattleUnitGalleryStage();
 
 	virtual void Tick(float DeltaSeconds) override;
+
+	/** @brief 记录目录选择。每个逻辑帧只解析最后选中的资源。 @ProductDocument */
+	void QueueCatalogUnit(const TSoftObjectPtr<UMassBattleAgentConfigDataAsset>& Unit, bool bSecondary);
+	int32 GetSelectedCatalogIndex(bool bSecondary) const;
+	void SetGalleryPawn(AMassBattleUnitGalleryPawn* InPawn);
+
 
 	/**
 	 * @brief 记录选中单位，下一次场景更新只处理最后一次选择。 @ProductDocument
@@ -137,6 +144,13 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	friend class FGallerySwitchCommand;
+	/** @brief 在 Mass 处理绑定队列前提交最后一次选择。模型的回收和创建使用同一条逻辑时间线。 */
+	UFUNCTION()
+	void HandleMassBattleTick(float DeltaTime, int32 TickNumber);
+	void ApplyQueuedSelection();
+	/** @brief 同一单位切换普通动画时保留原实体和沙袋。 */
+	bool TryPlayOnCurrentPair();
 	void InitializeSelection();
 	/**
 	 * Optional command-line QA path that renders the pre-VAT assembled skeletal
@@ -148,7 +162,7 @@ private:
 	void RequestPreviewRebuild(EMassBattleGalleryAction RequestedAction);
 	void RebuildPreviewEntities(EMassBattleGalleryAction RequestedAction);
 	/**
-	 * @brief 先终止旧模型的绑定并归还已无绑定的模型，再提交展示单位与沙袋的实体删除。
+	 * @brief 取消尚未执行的绑定，把当前场景的模型交给 Mass 回收，再由 Mass 移除旧实体。
 	**/
 	void DestroyCurrentMassUnits();
 	FEntityHandle SpawnPreviewEntity(
@@ -218,6 +232,9 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Gallery Stage")
 	TObjectPtr<URectLightComponent> WhiteFillLight;
 
+	TWeakObjectPtr<AMassBattleUnitGalleryPawn> GalleryPawn;
+	TSoftObjectPtr<UMassBattleAgentConfigDataAsset> QueuedPrimary;
+	TSoftObjectPtr<UMassBattleAgentConfigDataAsset> QueuedSecondary;
 	FEntityHandle PrimaryEntity;
 	FEntityHandle SecondaryEntity;
 	FVector PrimarySpawnLocation = FVector::ZeroVector;
@@ -232,7 +249,8 @@ private:
 	int32 ActivePrimaryTeam = 0;
 	int32 ActiveTargetTeam = 1;
 	bool bAutoRepeat = true;
-	bool bPreviewRebuildScheduled = false;
+	enum class EPreviewChange : uint8 { None, Playback, Pair };
+	EPreviewChange PendingChange = EPreviewChange::None;
 	bool bWaitingForCatalog = false;
 	bool bCommandLineScreenshotScheduled = false;
 	bool bBehaviorPreviewActive = false;
@@ -244,7 +262,6 @@ private:
 	int32 CurrentBehaviorSlot = 0;
 	TArray<int32> CurrentBehaviorSlots;
 	EMassBattleGalleryAction CurrentAction = EMassBattleGalleryAction::Idle;
-	EMassBattleGalleryAction PendingAction = EMassBattleGalleryAction::Idle;
 	EMassBattleGalleryAction LastSelectedAction = EMassBattleGalleryAction::Idle;
 	FText StatusText;
 };

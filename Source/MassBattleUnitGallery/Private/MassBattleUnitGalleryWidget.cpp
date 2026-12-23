@@ -109,6 +109,8 @@ namespace
 			GalleryScrollbarThickness));
 		ScrollBox->SetScrollbarPadding(FMargin(GalleryScrollbarPadding));
 		ScrollBox->SetAlwaysShowScrollbarTrack(true);
+		// Wheel input over either list belongs to that list even at its scroll limit.
+		ScrollBox->SetConsumeMouseWheel(EConsumeMouseWheel::Always);
 	}
 
 	void ConfigureGalleryButton(UButton* Button)
@@ -942,9 +944,7 @@ void UMassBattleUnitGalleryWidget::RefreshCatalogSelection()
 	const TArray<FMassBattleGalleryUnitEntry>& Catalog = CatalogSubsystem->GetCatalog();
 	const bool bPrimary = BrowserMode == EMassBattleGalleryBrowserMode::PrimaryUnit
 		|| (Stage && Stage->GetViewMode() == EMassBattleGalleryViewMode::Gallery);
-	const UMassBattleAgentConfigDataAsset* Selected = Stage
-		? (bPrimary ? Stage->GetPrimaryUnit() : Stage->GetSecondaryUnit()) : nullptr;
-	const int32 SelectedIndex = Selected ? CatalogSubsystem->FindUnitIndexByPath(Selected->GetPathName()) : INDEX_NONE;
+	const int32 SelectedIndex = Stage ? Stage->GetSelectedCatalogIndex(!bPrimary) : INDEX_NONE;
 	if (DisplayedCatalogIndex.IsSet() && DisplayedCatalogIndex.GetValue() == SelectedIndex)
 	{
 		return;
@@ -1422,16 +1422,11 @@ void UMassBattleUnitGalleryWidget::HandleUnitChosen(const int32 CatalogIndex)
 	{
 		return;
 	}
-	UMassBattleAgentConfigDataAsset* Unit = CatalogSubsystem->GetCatalog()[CatalogIndex].Unit.LoadSynchronous();
-	if (Stage->GetViewMode() == EMassBattleGalleryViewMode::Gallery
-		|| BrowserMode == EMassBattleGalleryBrowserMode::PrimaryUnit)
-	{
-		Stage->SetPrimaryUnit(Unit);
-	}
-	else
-	{
-		Stage->SetSecondaryUnit(Unit);
-	}
+	const bool bSecondary = Stage->GetViewMode() == EMassBattleGalleryViewMode::Laboratory
+		&& BrowserMode == EMassBattleGalleryBrowserMode::SecondaryUnit;
+	Stage->QueueCatalogUnit(CatalogSubsystem->GetCatalog()[CatalogIndex].Unit, bSecondary);
+	// The press highlights its row immediately, without doing I/O in the Slate event.
+	RefreshCatalogSelection();
 }
 
 void UMassBattleUnitGalleryWidget::HandleSearchChanged(const FText& Text)
@@ -1500,7 +1495,9 @@ void UMassBattleUnitGalleryWidget::HandleStageChanged()
 	{
 		ApplyCatalogFilters();
 	}
-	else if (bChangedSelection)
+	else if (bChangedSelection || DisplayedCatalogIndex.GetValue() != Stage->GetSelectedCatalogIndex(
+		Stage->GetViewMode() == EMassBattleGalleryViewMode::Laboratory
+		&& BrowserMode == EMassBattleGalleryBrowserMode::SecondaryUnit))
 	{
 		RefreshCatalogSelection();
 	}

@@ -31,13 +31,11 @@
 # New source backups use the explicit GIT_BACKUP.md file list.
 *
 
-# Gallery architecture inputs and button implementation
-!/GalleryArchitecture.svg
-!/OpenGalleryArchitecture.py
-!/Docs/
-!/Docs/McpDocumentation.json
+# Unit gallery controls, Mass lifecycle and focused tests
 !/Source/
 !/Source/MassBattleUnitGallery/
-!/Source/MassBattleUnitGallery/Architecture.dox
 !/Source/MassBattleUnitGallery/Private/
 !/Source/MassBattleUnitGallery/Private/MassBattleUnitGalleryButtons.cpp
+!/Source/MassBattleUnitGallery/Private/MassBattleUnitGalleryPreview.cpp
+!/Source/MassBattleUnitGallery/Private/Tests/
+!/Source/MassBattleUnitGallery/Private/Tests/MassBattleUnitGallerySwitchTest.cpp

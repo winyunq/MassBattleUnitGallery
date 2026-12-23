@@ -30,3 +30,14 @@
 # CODEX_SOURCE_ONLY_DEFAULT
 # New source backups use the explicit GIT_BACKUP.md file list.
 *
+
+# Gallery architecture inputs and button implementation
+!/GalleryArchitecture.svg
+!/OpenGalleryArchitecture.py
+!/Docs/
+!/Docs/McpDocumentation.json
+!/Source/
+!/Source/MassBattleUnitGallery/
+!/Source/MassBattleUnitGallery/Architecture.dox
+!/Source/MassBattleUnitGallery/Private/
+!/Source/MassBattleUnitGallery/Private/MassBattleUnitGalleryButtons.cpp

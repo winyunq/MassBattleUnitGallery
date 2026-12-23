@@ -12,6 +12,9 @@ class UEditableTextBox;
 class UScrollBox;
 class UTextBlock;
 class UVerticalBox;
+class UHorizontalBox;
+class UMassBattleAgentConfigDataAsset;
+class UMassBattleGalleryDirectoryAction;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FMassBattleGalleryUnitButtonClicked, int32, CatalogIndex);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FMassBattleGalleryBehaviorCommandClicked, int32, EncodedCommand);
@@ -47,6 +50,13 @@ class MASSBATTLEUNITGALLERY_API UMassBattleGalleryUnitButton : public UButton
 
 public:
 	void InitializeForCatalogIndex(int32 InCatalogIndex);
+	/**
+	 * @brief 将目录项绑定到现有按钮，更新文字和选中状态，保留原点击事件。 @ProductDocument
+	 * @param InCatalogIndex 该行当前代表的目录下标或筛选命令。
+	 * @param Label 行标题。
+	 * @param bSelected 选中时使用高亮色。
+	**/
+	void ShowEntry(int32 InCatalogIndex, const FText& Label, bool bSelected);
 
 	UPROPERTY(BlueprintAssignable)
 	FMassBattleGalleryUnitButtonClicked OnUnitButtonClicked;
@@ -64,6 +74,10 @@ class MASSBATTLEUNITGALLERY_API UMassBattleUnitGalleryWidget : public UUserWidge
 	GENERATED_BODY()
 
 public:
+	/**
+	 * @brief 连接图鉴与当前场景。更换场景时解除旧场景的事件绑定。 @ProductDocument
+	 * @param InStage 当前展示场景。传入空指针可解除绑定。
+	**/
 	UFUNCTION(BlueprintCallable, Category = "MassBattle Gallery")
 	void SetStage(AMassBattleUnitGalleryStage* InStage);
 
@@ -72,7 +86,7 @@ public:
 
 	TArray<TPair<FName, FText>> GetTechnologyCategoryOptions() const;
 
-	void AddDirectoryButton(UScrollBox* Parent, const int32 CatalogIndex, const FText& Label, const bool bSelected);
+	UMassBattleGalleryUnitButton* AddDirectoryButton(UScrollBox* Parent, const int32 CatalogIndex, const FText& Label, const bool bSelected);
 
 	void RebuildTechnologyDirectory();
 protected:
@@ -81,12 +95,27 @@ protected:
 	virtual void NativeDestruct() override;
 
 private:
+	friend class UMassBattleGalleryDirectoryAction;
+	void BindDirectoryButton(UScrollBox* Parent, int32 SlotIndex, int32 Command, const FText& Label, bool bSelected);
+	/**
+	 * @brief 按单位行、科技线和最大同类分组预留按钮。只有目录容量增长时才增加控件。
+	**/
+	void PrepareCatalogButtons(const TArray<FMassBattleGalleryUnitEntry>& Catalog, int32 LargestFamilySize);
 	void BuildInterface();
 	void ResolveWidgetBindings();
-	void RebuildCatalogList();
+	/**
+	 * @brief 对稳定的行应用筛选条件。同类单位共用一个位置，优先使用所选阵营的配置。
+	**/
+	void ApplyCatalogFilters();
+	/**
+	 * @brief 更新前后两行的高亮，只在选中单位所在的分组内查找同类和外观。
+	**/
 	void RefreshCatalogSelection();
 	void RefreshDirectoryFilterOptions(const TArray<FMassBattleGalleryUnitEntry>& Catalog);
-	void RebuildBehaviorList();
+	/**
+	 * @brief 首次创建动作按钮。换单位时依次读取有效动画下标，只显示有动画的编号。
+	**/
+	void RefreshBehaviorButtons();
 	void RefreshDetails();
 	void BindStage();
 	void UnbindStage();
@@ -108,6 +137,9 @@ private:
 	UFUNCTION()
 	void HandleBehaviorCommand(int32 EncodedCommand);
 
+	/**
+	 * @brief 区分目录变更、单位变更和动作变更，动作通知只更新动作面板。
+	**/
 	UFUNCTION()
 	void HandleStageChanged();
 
@@ -189,9 +221,43 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> ReturnButton;
 
-	// A displayed family can represent several filtered catalog entries.
-	TMap<int32, TWeakObjectPtr<UMassBattleGalleryUnitButton>> CatalogRows;
+	// The widget tree owns every button. Each command object adapts one designer
+	// UButton (whose OnClicked has no payload) to a fixed directory choice.
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMassBattleGalleryDirectoryAction>> DirectoryActions;
+
+	struct FBehaviorRow
+	{
+		TWeakObjectPtr<UMassBattleGalleryBehaviorButton> Header;
+		TWeakObjectPtr<UHorizontalBox> Details;
+		bool bHasAnimations = false;
+		bool bExpanded = false;
+		int32 SelectedIndex = INDEX_NONE;
+		TArray<TWeakObjectPtr<UMassBattleGalleryBehaviorButton>> Buttons;
+	};
+	TArray<FBehaviorRow> BehaviorRows;
+	TWeakObjectPtr<UMassBattleAgentConfigDataAsset> BehaviorUnit;
+	TWeakObjectPtr<UMassBattleAgentConfigDataAsset> DetailsPrimary;
+	TWeakObjectPtr<UMassBattleAgentConfigDataAsset> DetailsSecondary;
+	TOptional<EMassBattleGalleryViewMode> DetailsMode;
 	TOptional<int32> DisplayedCatalogIndex;
+	// The panel owns its children. Keep direct references in catalog order.
+	TArray<TWeakObjectPtr<UMassBattleGalleryUnitButton>> UnitButtons;
+	TArray<TWeakObjectPtr<UMassBattleGalleryUnitButton>> LineButtons;
+	TArray<TWeakObjectPtr<UMassBattleGalleryUnitButton>> FamilyButtons;
+	TArray<TWeakObjectPtr<UMassBattleGalleryUnitButton>> VariantButtons;
+	TArray<int32> RowUnits;
+	TArray<int32> LineUnits;
+	TBitArray<> FilteredEntries;
+	uint32 PreparedRevision = 0;
+	uint32 BehaviorRevision = 0;
+	FName DisplayedFactionId;
+	FName DisplayedTechnologyId;
+	TWeakObjectPtr<UScrollBox> FamilyRows;
+	TWeakObjectPtr<UScrollBox> VariantRows;
+	TWeakObjectPtr<UButton> FamilyToggle;
+	TWeakObjectPtr<UTextBlock> FamilyLabel;
+	TWeakObjectPtr<UTextBlock> VariantLabel;
 	FString SearchString;
 	FString DirectoryFilterString;
 	FName SelectedFactionId = NAME_None;
@@ -199,4 +265,16 @@ private:
 	bool bRefreshingDirectoryOptions = false;
 	bool bDirectoryButtonsInitialized = false;
 	EMassBattleGalleryBrowserMode BrowserMode = EMassBattleGalleryBrowserMode::PrimaryUnit;
+};
+
+UCLASS(Transient)
+class UMassBattleGalleryDirectoryAction : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	int32 Command = INDEX_NONE;
+
+	UFUNCTION()
+	void Select();
 };

@@ -30,6 +30,10 @@ public:
 
 	virtual void Tick(float DeltaSeconds) override;
 
+	/**
+	 * @brief 记录选中单位，下一次场景更新只处理最后一次选择。 @ProductDocument
+	 * @param NewUnit 展示用的单位配置。空引用不改变当前选择。
+	**/
 	UFUNCTION(BlueprintCallable, Category = "MassBattle Gallery")
 	void SetPrimaryUnit(UMassBattleAgentConfigDataAsset* NewUnit);
 
@@ -42,6 +46,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "MassBattle Gallery")
 	void SetViewMode(EMassBattleGalleryViewMode NewViewMode);
 
+	/**
+	 * @brief 按动作类别随机循环，或重复播放指定的一段动画。 @ProductDocument
+	 * @param Behavior 当前单位的动作类别。
+	 * @param PlaybackMode 类别按钮选择随机模式，编号按钮选择固定模式。
+	 * @param SlotIndex 该类动画中从零开始的下标。随机模式忽略该值。
+	**/
 	UFUNCTION(BlueprintCallable, Category = "MassBattle Gallery")
 	void PlayBehavior(EMassBattleGalleryBehavior Behavior, int32 SlotIndex, EMassBattleGalleryPlaybackMode PlaybackMode);
 
@@ -94,6 +104,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "MassBattle Gallery")
 	int32 GetCurrentBehaviorSlot() const { return CurrentBehaviorSlot; }
 
+	/**
+	 * @brief 按配置顺序读取当前单位可播放的动画下标。
+	 * @param Behavior 待查询的动作类别。
+	 * @return 从零开始的下标数组。没有可播放动画时返回空数组。
+	**/
 	UFUNCTION(BlueprintPure, Category = "MassBattle Gallery")
 	TArray<int32> GetValidBehaviorSlots(EMassBattleGalleryBehavior Behavior) const;
 
@@ -132,6 +147,9 @@ private:
 	/** Coalesces rapid UI selections so only the final two preview entities are ever spawned. */
 	void RequestPreviewRebuild(EMassBattleGalleryAction RequestedAction);
 	void RebuildPreviewEntities(EMassBattleGalleryAction RequestedAction);
+	/**
+	 * @brief 先终止旧模型的绑定并归还已无绑定的模型，再提交展示单位与沙袋的实体删除。
+	**/
 	void DestroyCurrentMassUnits();
 	FEntityHandle SpawnPreviewEntity(
 		UMassBattleAgentConfigDataAsset* Unit,

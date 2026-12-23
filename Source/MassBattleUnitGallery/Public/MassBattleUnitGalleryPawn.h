@@ -19,6 +19,11 @@ public:
 
 	virtual void Tick(float DeltaSeconds) override;
 
+	/**
+	 * @brief 图鉴以展示单位为旋转中心，同时应用新焦点和镜头距离。 @ProductDocument
+	 * @param FocusLocation 展示单位的位置，包含飞行高度。
+	 * @param FramingRadius 由单位射程和自身尺寸计算的取景半径，沙袋不参与计算。
+	**/
 	UFUNCTION(BlueprintCallable, Category = "MassBattle Gallery|Camera")
 	void FrameStage(const FVector& FocusLocation, float FramingRadius);
 

@@ -85,6 +85,16 @@ struct MASSBATTLEUNITGALLERY_API FMassBattleGalleryUnitEntry
 	UPROPERTY(BlueprintReadOnly, Category = "MassBattle Gallery")
 	float MoveSpeed = 0.0f;
 
+	// Assigned after sorting, valid until the next catalog scan.
+	FString FamilyName;
+	FString ModelName;
+	FString SearchText;
+	FText RowLabel;
+	FText LineLabel;
+	int32 RowSlot = INDEX_NONE;
+	int32 LineSlot = INDEX_NONE;
+	bool bGenericCategory = false;
+
 	UPROPERTY(BlueprintReadOnly, Category = "MassBattle Gallery")
 	bool bRenderable = false;
 

@@ -627,6 +627,44 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 		return NameCompare == 0 ? A.ObjectPath < B.ObjectPath : NameCompare < 0;
 	});
 
+	// Build lookup keys only after the final sort. Changing a filter never changes
+	// which asset a catalog index addresses or which row belongs to a family.
+	CatalogIndexByPath.Reset();
+	FamilyMembers.Reset();
+	LargestFamilySize = 0;
+	TMap<FString, int32> UnitRows;
+	TMap<FString, int32> TechnologyLines;
+	for (int32 Index = 0; Index < Catalog.Num(); ++Index)
+	{
+		FMassBattleGalleryUnitEntry& Entry = Catalog[Index];
+		CatalogIndexByPath.Add(FName(*Entry.ObjectPath), Index);
+		const FString Family = Entry.FamilyId.IsNone() ? FString() : Entry.FamilyId.ToString();
+		if (!Family.Split(TEXT("|"), &Entry.FamilyName, &Entry.ModelName))
+		{
+			Entry.FamilyName = Family;
+			Entry.ModelName = Entry.DisplayName.ToString();
+		}
+		TArray<int32>& Members = FamilyMembers.FindOrAdd(Entry.FamilyName);
+		Members.Add(Index);
+		LargestFamilySize = FMath::Max(LargestFamilySize, Members.Num());
+
+		Entry.bGenericCategory = !Entry.FamilyName.IsEmpty() && !Entry.FamilyName.StartsWith(TEXT("RTS.UnitClass."));
+		const FString Key = TEXT("Category.") + Entry.FamilyName;
+		const FText Category = UnitTexts && UnitTexts->GetStringTable()->FindEntry(FTextKey(Key)).IsValid()
+			? FText::FromStringTable(UnitTexts->GetStringTableId(), Key) : FText::FromString(Entry.FamilyName);
+		Entry.RowLabel = Entry.bGenericCategory ? Category : Entry.DisplayName;
+		Entry.LineLabel = Entry.TechnologyName.IsEmpty() ? Category : Entry.TechnologyName;
+		const FString RowKey = Entry.bGenericCategory
+			? Entry.FamilyName : Entry.FactionId.ToString() + TEXT("|") + Entry.ModelName;
+		Entry.RowSlot = UnitRows.FindOrAdd(RowKey, UnitRows.Num());
+		// Slot zero is the permanent "all lines" button.
+		Entry.LineSlot = TechnologyLines.FindOrAdd(Entry.LineLabel.ToString(), TechnologyLines.Num() + 1);
+		const TCHAR* Capability = Entry.bCanAttack ? TEXT("ATK") : (Entry.bCanMove ? TEXT("MOVE") : TEXT("UNIT"));
+		Entry.SearchText = FString::Printf(TEXT("%s %s %s %s %s %s Range %.0f Move %.0f"),
+			*Entry.FamilyName, *Entry.ModelName, *Entry.DisplayName.ToString(), *Entry.RowLabel.ToString(),
+			*Entry.ObjectPath, Capability, Entry.AttackRange, Entry.MoveSpeed);
+	}
+	++CatalogRevision;
 	bCatalogInitialized = true;
 	if (FParse::Param(FCommandLine::Get(), TEXT("MassBattleGalleryDiagnostics")))
 	{
@@ -638,10 +676,8 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 
 int32 UMassBattleUnitGallerySubsystem::FindUnitIndexByPath(const FString& ObjectPath) const
 {
-	return Catalog.IndexOfByPredicate([&ObjectPath](const FMassBattleGalleryUnitEntry& Entry)
-	{
-		return Entry.ObjectPath.Equals(ObjectPath, ESearchCase::IgnoreCase);
-	});
+	const int32* Index = CatalogIndexByPath.Find(FName(*ObjectPath, FNAME_Find));
+	return Index ? *Index : INDEX_NONE;
 }
 
 FString UMassBattleUnitGallerySubsystem::ResolveCatalogObjectPath(const FString& ObjectPath) const

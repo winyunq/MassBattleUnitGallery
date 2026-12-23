@@ -84,6 +84,7 @@ private:
 	void BuildInterface();
 	void ResolveWidgetBindings();
 	void RebuildCatalogList();
+	void RefreshCatalogSelection();
 	void RefreshDirectoryFilterOptions(const TArray<FMassBattleGalleryUnitEntry>& Catalog);
 	void RebuildBehaviorList();
 	void RefreshDetails();
@@ -188,6 +189,9 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> ReturnButton;
 
+	// A displayed family can represent several filtered catalog entries.
+	TMap<int32, TWeakObjectPtr<UMassBattleGalleryUnitButton>> CatalogRows;
+	TOptional<int32> DisplayedCatalogIndex;
 	FString SearchString;
 	FString DirectoryFilterString;
 	FName SelectedFactionId = NAME_None;

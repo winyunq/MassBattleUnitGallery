@@ -71,7 +71,7 @@ void AMassBattleUnitGalleryPawn::Tick(const float DeltaSeconds)
 void AMassBattleUnitGalleryPawn::FrameStage(const FVector& FocusLocation, const float FramingRadius)
 {
 	TargetFocus = FocusLocation;
-	// Apply the new range and midpoint together. Independent lag on these two
+	// Apply the new range and pivot together. Independent lag on these two
 	// values can put the camera inside the unit during a long-to-short switch.
 	BaseArmLength = FMath::Max(FramingRadius * 2.4f, 64.0f);
 	TargetArmLength = FMath::Max(BaseArmLength * ZoomScale, 24.0f);

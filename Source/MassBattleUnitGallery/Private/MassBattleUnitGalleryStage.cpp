@@ -49,6 +49,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "UnrealClient.h"
 #include "Widgets/SViewport.h"
+#include "Subsystems/MassBattleAgentSubsystem.h"
 #include "Subsystems/MassBattleSubsystem.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -71,11 +72,42 @@ namespace
 		return Origin + Facing.Vector() * Range;
 	}
 
-	float GalleryRadius(float Range, float UnitSize, float TargetSize)
+	float GalleryRadius(float Range, float UnitSize)
 	{
-		// FrameStage uses a 2.4x arm. Keep the two centres in the middle of the viewport,
-		// allowing extra room only when a short range would crop one of the models.
-		return FMath::Max(0.75f * Range, 0.5f * Range + FMath::Max(UnitSize, TargetSize));
+		// FrameStage uses a 2.4x arm. Only the selected model sets the minimum.
+		return FMath::Max(0.75f * Range, 1.35f * UnitSize);
+	}
+
+	AActor* UnbindPreviewActor(FVisualizing& Binding, const FEntityHandle& Entity)
+	{
+		if (!Binding.bIsBindingActorSwappable)
+		{
+			return nullptr;
+		}
+
+		// A queued LOD bind can run before the next destroy pass, even for a disabled
+		// entity. Cancel it on this runtime fragment, leaving the source config alone.
+		Binding.BindingActorClassPtr = nullptr;
+		AActor* Actor = Binding.BindingActorPtr.Get();
+		UMassBattleAgentComponent* Component = Binding.BindingComponentPtr.Get();
+		if (!IsValid(Actor) || !IsValid(Component) || Component->GetOwner() != Actor
+			|| Component->GetEntityHandle() != Entity)
+		{
+			return nullptr;
+		}
+
+		// The stage can retire a model between Mass's bind and destroy subframes.
+		// Unbind while the handle is live so a later recycle cannot miss the actor.
+		Component->DeinitializeFromEntity();
+		for (const UMassBattleAgentComponent* Other : TInlineComponentArray<UMassBattleAgentComponent*>(Actor))
+		{
+			if (IsValid(Other) && Other->GetEntityHandle().IsSet())
+			{
+				return nullptr;
+			}
+		}
+		Actor->SetActorHiddenInGame(true);
+		return Actor;
 	}
 
 	void ConfigureGalleryUnit(UMassBattleAgentConfigDataAsset& Preview)
@@ -315,8 +347,15 @@ void AMassBattleUnitGalleryStage::Tick(const float DeltaSeconds)
 	{
 		return;
 	}
-	if (bWaitingForCatalog && CatalogSubsystem && CatalogSubsystem->IsCatalogReady())
+	if (bWaitingForCatalog && CatalogSubsystem)
 	{
+		// Discovery can still be running during both BeginPlay and NativeConstruct.
+		// Finish it without requiring a change to the search box.
+		CatalogSubsystem->RefreshCatalog();
+		if (!CatalogSubsystem->IsCatalogReady())
+		{
+			return;
+		}
 		InitializeSelection();
 	}
 
@@ -1056,29 +1095,41 @@ void AMassBattleUnitGalleryStage::DestroyCurrentMassUnits()
 	UMassBattleSubsystem* MassBattle = UMassBattleSubsystem::GetPtr(this);
 	if (MassAPI && MassBattle)
 	{
-		if (MassAPI->IsValid(SecondaryEntity))
+		UMassBattleAgentSubsystem* Agents = MassBattle->GetMassBattleAgentSubsystem();
+		const auto RetirePreview = [MassAPI, MassBattle, Agents](const FEntityHandle& Entity)
 		{
-			// Mass deletion is applied by its next processing pass. Hide this
-			// gallery-owned slot immediately so rapid selection changes never show
-			// the outgoing target alongside the newly spawned preview.
-			if (FVisualize* Visualize = MassAPI->GetFragmentPtr<FVisualize>(SecondaryEntity))
+			if (!MassAPI->IsValid(Entity))
+			{
+				return;
+			}
+			const int32 UID = MassBattle->FindUIDByEntity(Entity);
+			if (Agents)
+			{
+				Agents->ActivateAgent(Entity, false);
+			}
+			if (FVisualize* Visualize = MassAPI->GetFragmentPtr<FVisualize>(Entity))
 			{
 				Visualize->bEnable = false;
 			}
-			MassAPI->SetFlag(SecondaryEntity, static_cast<EEntityFlags>(EBattleFlags::PendingDestroy));
-			MassBattle->EntitiesToDestroyQueue.GetThreadBuffer().Emplace(
-				SecondaryEntity, MassBattle->FindUIDByEntity(SecondaryEntity));
-		}
-		if (MassAPI->IsValid(PrimaryEntity))
-		{
-			if (FVisualize* Visualize = MassAPI->GetFragmentPtr<FVisualize>(PrimaryEntity))
+			if (FVisualizing* Binding = MassAPI->GetFragmentPtr<FVisualizing>(Entity))
 			{
-				Visualize->bEnable = false;
+				if (AActor* Actor = UnbindPreviewActor(*Binding, Entity))
+				{
+					if (Agents)
+					{
+						Agents->ReturnActorToPool(Actor);
+					}
+				}
 			}
-			MassAPI->SetFlag(PrimaryEntity, static_cast<EEntityFlags>(EBattleFlags::PendingDestroy));
-			MassBattle->EntitiesToDestroyQueue.GetThreadBuffer().Emplace(
-				PrimaryEntity, MassBattle->FindUIDByEntity(PrimaryEntity));
-		}
+			constexpr EEntityFlags Pending = static_cast<EEntityFlags>(EBattleFlags::PendingDestroy);
+			if (!MassAPI->HasFlag(Entity, Pending))
+			{
+				MassAPI->SetFlag(Entity, Pending);
+				MassBattle->EntitiesToDestroyQueue.GetThreadBuffer().Emplace(Entity, UID);
+			}
+		};
+		RetirePreview(SecondaryEntity);
+		RetirePreview(PrimaryEntity);
 	}
 
 	PrimaryEntity = FEntityHandle();
@@ -1791,10 +1842,9 @@ FVector AMassBattleUnitGalleryStage::GetStageFocusLocation() const
 			return Bounds.GetCenter();
 		}
 	}
-	// Initial framing and action changes both use the midpoint of the selected pair.
 	if (ViewMode == EMassBattleGalleryViewMode::Gallery)
 	{
-		return (PrimarySpawnLocation + SecondarySpawnLocation) * 0.5;
+		return PrimarySpawnLocation;
 	}
 	FVector PrimaryLocation = PrimarySpawnLocation;
 	FVector SecondaryLocation = SecondarySpawnLocation;
@@ -1832,13 +1882,13 @@ float AMassBattleUnitGalleryStage::GetStageFramingRadius() const
 	const float PrimarySize = PrimaryUnit
 		? (PrimaryUnit->Collider.Radius + PrimaryUnit->Collider.Height * 0.5f) * PrimaryUnit->Scaling.Scale
 		: 100.0f;
+	if (ViewMode == EMassBattleGalleryViewMode::Gallery)
+	{
+		return GalleryRadius(CurrentUnitDistance, PrimarySize);
+	}
 	const float SecondarySize = SecondaryUnit
 		? (SecondaryUnit->Collider.Radius + SecondaryUnit->Collider.Height * 0.5f) * SecondaryUnit->Scaling.Scale
 		: 100.0f;
-	if (ViewMode == EMassBattleGalleryViewMode::Gallery)
-	{
-		return GalleryRadius(CurrentUnitDistance, PrimarySize, SecondarySize);
-	}
 	return FMath::Max3(CurrentUnitDistance * 0.55f, PrimarySize * 2.0f, SecondarySize * 2.0f);
 }
 
@@ -1886,8 +1936,16 @@ bool FGalleryRangePreviewTest::RunTest(const FString&)
 	}
 	TestEqual(TEXT("No range uses preview spacing"), GalleryDistance(0.f, 120.f), 120.f);
 	TestEqual(TEXT("Double range doubles normal framing"),
-		GalleryRadius(1600.f, 32.f, 12.f), 2.f * GalleryRadius(800.f, 32.f, 12.f));
-	TestTrue(TEXT("Short range still fits the model"), GalleryRadius(16.f, 80.f, 12.f) >= 88.f);
+		GalleryRadius(1600.f, 32.f), 2.f * GalleryRadius(800.f, 32.f));
+	TestTrue(TEXT("Short range still fits the model"), GalleryRadius(16.f, 80.f) >= 88.f);
+
+	FVisualizing Binding{};
+	Binding.BindingActorClassPtr = AActor::StaticClass();
+	UnbindPreviewActor(Binding, FEntityHandle());
+	TestTrue(TEXT("Permanent bindings are untouched"), Binding.BindingActorClassPtr != nullptr);
+	Binding.bIsBindingActorSwappable = true;
+	TestNull(TEXT("Pending bind has no actor to recycle"), UnbindPreviewActor(Binding, FEntityHandle()));
+	TestTrue(TEXT("Retired preview cannot bind later"), Binding.BindingActorClassPtr == nullptr);
 
 	UMassBattleAgentConfigDataAsset* Preview = NewObject<UMassBattleAgentConfigDataAsset>();
 	Preview->Move.XY.MoveSpeed = 0.f;

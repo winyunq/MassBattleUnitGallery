@@ -34,6 +34,7 @@
 
 namespace
 {
+	const FLinearColor SelectedRowColor(0.78f, 0.68f, 0.43f, 1.0f);
 	const FLinearColor PanelColor(0.025f, 0.04f, 0.055f, 0.94f);
 	const FLinearColor AccentColor(0.18f, 0.70f, 0.78f, 1.0f);
 	const FLinearColor TextColor(0.90f, 0.94f, 0.96f, 1.0f);
@@ -244,11 +245,12 @@ void UMassBattleUnitGalleryWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	ResolveWidgetBindings();
-	 if (RefreshCatalogButton)
-		{
-			RefreshCatalogButton->RemoveFromParent();
-			RefreshCatalogButton = nullptr;
-		} BindStage();
+	if (RefreshCatalogButton)
+	{
+		RefreshCatalogButton->RemoveFromParent();
+		RefreshCatalogButton = nullptr;
+	}
+	BindStage();
 	// The adaptive WBP deliberately hides the laboratory controls and is a focused
 	// single-unit codex. If an older saved session was in laboratory mode, return it
 	// to Gallery so the hidden controls can never strand the user in that mode.
@@ -802,71 +804,38 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 	{
 		return;
 	}
-	CatalogSubsystem->RefreshCatalog( );
-	    const UStringTable* UnitTexts = LoadObject<UStringTable>(nullptr,
-	        TEXT("/Game/UI/HeadUpDisplay/UnitGallery/ST_UnitDescriptions.ST_UnitDescriptions") );
+	CatalogSubsystem->RefreshCatalog();
+	const UStringTable* UnitTexts = LoadObject<UStringTable>(nullptr,
+		TEXT("/Game/UI/HeadUpDisplay/UnitGallery/ST_UnitDescriptions.ST_UnitDescriptions"));
+	DisplayedCatalogIndex.Reset();
+	CatalogRows.Reset();
 	UnitScroll->ClearChildren();
+	UnitScroll->SetVisibility(ESlateVisibility::Visible);
 	if (!bDirectoryButtonsInitialized)
+	{
+		UScrollBox* FactionDirectory = Cast<UScrollBox>(
+			WidgetTree->FindWidget(TEXT("FactionDirectoryItems")));
+		if (FactionDirectory)
 		{
-			UScrollBox* FactionDirectory = Cast<UScrollBox>(
-				WidgetTree->FindWidget(TEXT("FactionDirectoryItems")));
-			if (FactionDirectory)
+			FactionDirectory->SetOrientation(Orient_Horizontal);
+			FactionDirectory->ClearChildren();
+			int32 EntryId = -1000;
+			for (const auto& Option : GetFactionDirectoryOptions())
 			{
-				FactionDirectory->SetOrientation(Orient_Horizontal);
-				FactionDirectory->ClearChildren();
-				int32 EntryId = -1000;
-				for (const auto& Option : GetFactionDirectoryOptions())
-				{
-					AddDirectoryButton(FactionDirectory, EntryId--, Option.Value, SelectedFactionId == Option.Key);
-				}
+				AddDirectoryButton(FactionDirectory, EntryId--, Option.Value, SelectedFactionId == Option.Key);
 			}
-			RebuildTechnologyDirectory();
-			bDirectoryButtonsInitialized = true;
 		}
+		RebuildTechnologyDirectory();
+		bDirectoryButtonsInitialized = true;
+	}
 	FString SeatSkin;
 	GConfig->GetString(RTSUnitTypeProtocol::EastAsiaFactionSkins, *SelectedFactionId.ToString(), SeatSkin, GGameIni);
 	const FName ChinaFaction(TEXT("中国单位"));
 	const FName FactionFilter = SeatSkin.IsEmpty() ? SelectedFactionId : ChinaFaction;
-	UScrollBox* SameFamilyList = Cast<UScrollBox>(
-		WidgetTree->FindWidget(TEXT("SameFamilyList")));
-	if (SameFamilyList)
-	{
-		SameFamilyList->ClearChildren();
-	}
-	UScrollBox* SkinVariantList = Cast<UScrollBox>(WidgetTree->FindWidget(TEXT("SkinVariantList")));
-	if (SkinVariantList)
-	{
-		SkinVariantList->ClearChildren();
-	}
-	UTextBlock* SkinVariantHeader = Cast<UTextBlock>(WidgetTree->FindWidget(TEXT("SkinVariantHeader")));
-	int32 SameFamilyCount = 0;
-	int32 SkinVariantCount = 0;
 	int32 VisibleCount = 0;
 
 	const TArray<FMassBattleGalleryUnitEntry>& Catalog = CatalogSubsystem->GetCatalog();
 	RefreshDirectoryFilterOptions(Catalog);
-	const bool bGalleryView = Stage && Stage->GetViewMode() == EMassBattleGalleryViewMode::Gallery;
-	const bool bSelectingPrimary = bGalleryView || BrowserMode == EMassBattleGalleryBrowserMode::PrimaryUnit;
-	const UMassBattleAgentConfigDataAsset* SelectedUnit = Stage
-		? (bSelectingPrimary ? Stage->GetPrimaryUnit() : Stage->GetSecondaryUnit())
-		: nullptr;
-	const int32 SelectedCatalogIndex = SelectedUnit
-		? CatalogSubsystem->FindUnitIndexByPath(SelectedUnit->GetPathName())
-		: INDEX_NONE;
-	const FMassBattleGalleryUnitEntry* SelectedEntry = Catalog.IsValidIndex(SelectedCatalogIndex)
-		? &Catalog[SelectedCatalogIndex]
-		: nullptr;
-	const FString SelectedFamilyValue = SelectedEntry && !SelectedEntry->FamilyId.IsNone()
-		? SelectedEntry->FamilyId.ToString()
-		: FString();
-	FString SelectedFamilyName;
-	FString SelectedModelName;
-	if (!SelectedFamilyValue.Split(TEXT("|"), &SelectedFamilyName, &SelectedModelName))
-	{
-		SelectedFamilyName = SelectedFamilyValue;
-		SelectedModelName = SelectedEntry ? SelectedEntry->DisplayName.ToString() : FString();
-	}
-	const FName SelectedFamilyId = SelectedFamilyName.IsEmpty() ? NAME_None : FName(*SelectedFamilyName);
 	const FString TechnologyLineFilterPrefix = TEXT("GalleryTechnologyLine=");
 	const bool bBrowsingTechnologyLine = DirectoryFilterString.StartsWith(TechnologyLineFilterPrefix);
 	const FString BrowsedTechnologyLine = bBrowsingTechnologyLine
@@ -886,8 +855,6 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 			!bBrowsingTechnologyLine);
 	}
 	TMap<FString, TPair<int32, UMassBattleGalleryUnitButton*>> FamilyButtons;
-	TSet<FString> AddedSameFamilyModelIds;
-	TSet<FString> AddedVariantPaths;
 	for (int32 Index = 0; Index < Catalog.Num(); ++Index)
 	{
 		const FMassBattleGalleryUnitEntry& Entry = Catalog[Index];
@@ -898,25 +865,6 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 		{
 			EntryFamilyName = FamilyPath;
 			EntryModelName = Entry.DisplayName.ToString();
-		}
-		if (SameFamilyList && !SelectedFamilyId.IsNone()
-			&& EntryFamilyName == SelectedFamilyName
-			&& EntryModelName != SelectedModelName
-			&& (!SelectedUnit || !SelectedUnit->GetPathName().Equals(Entry.ObjectPath, ESearchCase::IgnoreCase)))
-		{
-			const FString SameFamilyModelId = Entry.FactionId.ToString() + TEXT("|") + EntryModelName;
-			if (!AddedSameFamilyModelIds.Contains(SameFamilyModelId))
-			{
-				AddedSameFamilyModelIds.Add(SameFamilyModelId);
-				FString FactionName = Entry.FactionName.ToString();
-				FactionName.RemoveFromEnd(TEXT("单位"));
-				const FText FamilyLabel = FText::Format(
-					NSLOCTEXT("MassBattleUnitGallery", "SameFamilyOption", "{0} · {1}"),
-					FText::FromString(FactionName),
-					Entry.DisplayName);
-				AddDirectoryButton(SameFamilyList, Index, FamilyLabel, false);
-				++SameFamilyCount;
-			}
 		}
 		if (!FactionFilter.IsNone() && (Entry.FactionId != FactionFilter
 			|| (!SeatSkin.IsEmpty() && Entry.FactionId == ChinaFaction && !Entry.ObjectPath.EndsWith(SeatSkin)))
@@ -929,7 +877,8 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 		{
 			continue;
 		}
-		if ( !bBrowsingTechnologyLine && !DirectoryFilterString.IsEmpty() && !DirectoryLeafName(Entry.GroupPath).Equals(DirectoryFilterString, ESearchCase::IgnoreCase))
+		if (!bBrowsingTechnologyLine && !DirectoryFilterString.IsEmpty()
+			&& !DirectoryLeafName(Entry.GroupPath).Equals(DirectoryFilterString, ESearchCase::IgnoreCase))
 		{
 			continue;
 		}
@@ -943,82 +892,66 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 		{
 			continue;
 		}
-		if (SkinVariantList && SelectedEntry
-			&& EntryFamilyName == SelectedFamilyName
-			&& EntryModelName == SelectedModelName
-			&& Entry.FactionId == SelectedEntry->FactionId
-			&& !Entry.ObjectPath.Equals(SelectedEntry->ObjectPath, ESearchCase::IgnoreCase)
-			&& !AddedVariantPaths.Contains(Entry.ObjectPath))
+		const FString CategoryKey = TEXT("Category.") + EntryFamilyName;
+		const bool bHasLocalizedCategory = UnitTexts
+			&& UnitTexts->GetStringTable()->FindEntry(FTextKey(CategoryKey)).IsValid();
+		const FText CategoryLabel = bHasLocalizedCategory
+			? FText::FromStringTable(UnitTexts->GetStringTableId(), CategoryKey)
+			: FText::FromString(EntryFamilyName);
+		const FText TechnologyLineLabel = Entry.TechnologyName.IsEmpty() ? CategoryLabel : Entry.TechnologyName;
+		const FString TechnologyLineName = TechnologyLineLabel.ToString();
+		if (!AddedTechnologyLineNames.Contains(TechnologyLineName))
 		{
-			AddedVariantPaths.Add(Entry.ObjectPath);
-			const FText VariantLabel = Entry.DisplayName;
-			AddDirectoryButton(SkinVariantList, Index, VariantLabel, false);
-			++SkinVariantCount;
+			AddedTechnologyLineNames.Add(TechnologyLineName);
+			AddDirectoryButton(
+				TechnologyLineDirectory,
+				-1000000 - Index,
+				TechnologyLineLabel,
+				bBrowsingTechnologyLine && TechnologyLineName == BrowsedTechnologyLine);
 		}
-		
-			const  FString CategoryKey = TEXT("Category.") + EntryFamilyName;
-			            const bool bHasLocalizedCategory = UnitTexts
-			                && UnitTexts->GetStringTable()->FindEntry(FTextKey(CategoryKey)).IsValid();
-			            const FText CategoryLabel = bHasLocalizedCategory
-			                ? FText::FromStringTable(UnitTexts->GetStringTableId(), CategoryKey)
-			                : FText::FromString(EntryFamilyName);
-			            const FText TechnologyLineLabel = Entry.TechnologyName.IsEmpty()
-				? CategoryLabel
-				: Entry.TechnologyName;
-			const FString TechnologyLineName = TechnologyLineLabel.ToString();
-			if (!AddedTechnologyLineNames.Contains(TechnologyLineName))
+		if (bBrowsingTechnologyLine && TechnologyLineName != BrowsedTechnologyLine)
+		{
+			continue;
+		}
+		const bool bHasGenericCategory = !EntryFamilyName.IsEmpty() && !EntryFamilyName.StartsWith(TEXT("RTS.UnitClass."));
+		const FString UnitGroupId = bHasGenericCategory
+			? EntryFamilyName
+			: Entry.FactionId.ToString() + TEXT("|") + EntryModelName;
+		if (TPair<int32, UMassBattleGalleryUnitButton*>* Existing = FamilyButtons.Find(UnitGroupId))
+		{
+			CatalogRows.Add(Index, Existing->Value);
+			if (!FactionFilter.IsNone() && Entry.FactionId == FactionFilter
+				&& Catalog[Existing->Key].FactionId != FactionFilter)
 			{
-				AddedTechnologyLineNames.Add(TechnologyLineName);
-				AddDirectoryButton(
-					TechnologyLineDirectory,
-					-1000000 - Index,
-					TechnologyLineLabel,
-					bBrowsingTechnologyLine && TechnologyLineName == BrowsedTechnologyLine);
+				Existing->Value->InitializeForCatalogIndex(Index);
+				Existing->Key = Index;
 			}
-			if (bBrowsingTechnologyLine && TechnologyLineName != BrowsedTechnologyLine)
-			{
-				continue;
-			}
-			const bool bHasGenericCategory = !EntryFamilyName.IsEmpty()
-						&& !EntryFamilyName.StartsWith(TEXT("RTS.UnitClass."));
-					const FString UnitGroupId = bHasGenericCategory
-						? EntryFamilyName
-						: Entry.FactionId.ToString() + TEXT("|") + EntryModelName;
-			if (TPair<int32, UMassBattleGalleryUnitButton*>* Existing = FamilyButtons.Find(UnitGroupId))
-			{
-				if (!FactionFilter.IsNone() && Entry.FactionId == FactionFilter
-					&& Catalog[Existing->Key].FactionId != FactionFilter)
-				{
-					Existing->Value->InitializeForCatalogIndex(Index);
-					Existing->Key = Index;
-				}
-				continue;
-			}
-					FString ModelLabel = bHasGenericCategory
-						? CategoryLabel.ToString()
-						: Entry.DisplayName.ToString();
-					if (!bHasGenericCategory && SelectedFactionId.IsNone())
-					{
-						FString FactionName = Entry.FactionName.ToString();
-						FactionName.RemoveFromEnd(TEXT("单位"));
-						ModelLabel = FString::Printf(TEXT("%s · %s"), *FactionName, *ModelLabel);
-					}
-					const FText RowLabel = FText::FromString(ModelLabel);
+			continue;
+		}
+		FString ModelLabel = bHasGenericCategory ? CategoryLabel.ToString() : Entry.DisplayName.ToString();
+		if (!bHasGenericCategory && SelectedFactionId.IsNone())
+		{
+			FString FactionName = Entry.FactionName.ToString();
+			FactionName.RemoveFromEnd(TEXT("单位"));
+			ModelLabel = FString::Printf(TEXT("%s · %s"), *FactionName, *ModelLabel);
+		}
+		const FText RowLabel = FText::FromString(ModelLabel);
 		UMassBattleGalleryUnitButton* Button = WidgetTree->ConstructWidget<UMassBattleGalleryUnitButton>();
 		Button->InitializeForCatalogIndex(Index);
+		// Commit mouse selection on press, even when focus is leaving the search field.
+		// Touch still distinguishes a tap from dragging the list.
+		Button->SetClickMethod(EButtonClickMethod::MouseDown);
+		Button->SetTouchMethod(EButtonTouchMethod::PreciseTap);
 		Button->OnUnitButtonClicked.AddDynamic(this, &UMassBattleUnitGalleryWidget::HandleUnitChosen);
 		Button->SetToolTipText(RowLabel);
-		const bool bSelected = SelectedEntry
-			&& EntryFamilyName == SelectedFamilyName
-			&& (bHasGenericCategory
-				|| (EntryModelName == SelectedModelName
-					&& Entry.FactionId == SelectedEntry->FactionId));
-		Button->SetBackgroundColor(bSelected ? FLinearColor(0.78f, 0.68f, 0.43f, 1.0f) : FLinearColor::White);
+		Button->SetBackgroundColor(FLinearColor::White);
+		CatalogRows.Add(Index, Button);
 
 		UTextBlock* RowText = WidgetTree->ConstructWidget<UTextBlock>();
 		// Keep the catalog visually quiet: authored unit name when available,
 		// otherwise the exact AgentConfig asset filename. Technical fields remain
 		// searchable without being repeated in every row.
+		RowText->SetVisibility(ESlateVisibility::HitTestInvisible);
 		RowText->SetText(RowLabel);
 		RowText->SetColorAndOpacity(FSlateColor(TextColor));
 		RowText->SetAutoWrapText(true);
@@ -1052,13 +985,134 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 		if (UButtonSlot* ButtonSlot = Cast<UButtonSlot>(RowText->Slot))
 		{
 			ButtonSlot->SetPadding(FMargin(GalleryControlPadding));
-		 ButtonSlot->SetHorizontalAlignment(HAlign_Fill); }
+			ButtonSlot->SetHorizontalAlignment(HAlign_Fill);
+		}
 		if (UScrollBoxSlot* ScrollSlot = Cast<UScrollBoxSlot>(UnitScroll->AddChild(Button)))
 		{
+			ScrollSlot->SetHorizontalAlignment(HAlign_Fill);
 			ScrollSlot->SetPadding(FMargin(0.0f, GalleryRowSpacing));
 		}
 		FamilyButtons.Emplace(UnitGroupId, TPair<int32, UMassBattleGalleryUnitButton*>(Index, Button));
 		++VisibleCount;
+	}
+
+	if (SelectionModeText)
+	{
+		SelectionModeText->SetText(FText::Format(
+			NSLOCTEXT("MassBattleUnitGallery", "GalleryUnitCount", "当前显示 {0} 个单位"),
+			FText::AsNumber(VisibleCount)));
+	}
+	RefreshCatalogSelection();
+}
+
+void UMassBattleUnitGalleryWidget::RefreshCatalogSelection()
+{
+	UMassBattleUnitGallerySubsystem* CatalogSubsystem = GetGameInstance()
+		? GetGameInstance()->GetSubsystem<UMassBattleUnitGallerySubsystem>() : nullptr;
+	if (!CatalogSubsystem || !CatalogSubsystem->IsCatalogReady())
+	{
+		return;
+	}
+	const TArray<FMassBattleGalleryUnitEntry>& Catalog = CatalogSubsystem->GetCatalog();
+	const bool bGalleryView = Stage && Stage->GetViewMode() == EMassBattleGalleryViewMode::Gallery;
+	const bool bSelectingPrimary = bGalleryView || BrowserMode == EMassBattleGalleryBrowserMode::PrimaryUnit;
+	const UMassBattleAgentConfigDataAsset* SelectedUnit = Stage
+		? (bSelectingPrimary ? Stage->GetPrimaryUnit() : Stage->GetSecondaryUnit())
+		: nullptr;
+	const int32 SelectedCatalogIndex = SelectedUnit
+		? CatalogSubsystem->FindUnitIndexByPath(SelectedUnit->GetPathName())
+		: INDEX_NONE;
+	if (DisplayedCatalogIndex.IsSet())
+	{
+		if (DisplayedCatalogIndex.GetValue() == SelectedCatalogIndex)
+		{
+			return;
+		}
+		if (UMassBattleGalleryUnitButton* Previous = CatalogRows.FindRef(DisplayedCatalogIndex.GetValue()).Get())
+		{
+			Previous->SetBackgroundColor(FLinearColor::White);
+		}
+	}
+	DisplayedCatalogIndex = SelectedCatalogIndex;
+	if (UMassBattleGalleryUnitButton* Current = CatalogRows.FindRef(SelectedCatalogIndex).Get())
+	{
+		Current->SetBackgroundColor(SelectedRowColor);
+	}
+
+	// Rebuild only the related models on the right. The left buttons retain
+	// their Slate identity, mouse capture, keyboard focus and scroll position.
+	UScrollBox* SameFamilyList = Cast<UScrollBox>(
+		WidgetTree->FindWidget(TEXT("SameFamilyList")));
+	if (SameFamilyList)
+	{
+		SameFamilyList->ClearChildren();
+	}
+	UScrollBox* SkinVariantList = Cast<UScrollBox>(WidgetTree->FindWidget(TEXT("SkinVariantList")));
+	if (SkinVariantList)
+	{
+		SkinVariantList->ClearChildren();
+	}
+	UTextBlock* SkinVariantHeader = Cast<UTextBlock>(WidgetTree->FindWidget(TEXT("SkinVariantHeader")));
+	int32 SameFamilyCount = 0;
+	int32 SkinVariantCount = 0;
+	const FMassBattleGalleryUnitEntry* SelectedEntry = Catalog.IsValidIndex(SelectedCatalogIndex)
+		? &Catalog[SelectedCatalogIndex]
+		: nullptr;
+	const FString SelectedFamilyValue = SelectedEntry && !SelectedEntry->FamilyId.IsNone()
+		? SelectedEntry->FamilyId.ToString()
+		: FString();
+	FString SelectedFamilyName;
+	FString SelectedModelName;
+	if (!SelectedFamilyValue.Split(TEXT("|"), &SelectedFamilyName, &SelectedModelName))
+	{
+		SelectedFamilyName = SelectedFamilyValue;
+		SelectedModelName = SelectedEntry ? SelectedEntry->DisplayName.ToString() : FString();
+	}
+	const FName SelectedFamilyId = SelectedFamilyName.IsEmpty() ? NAME_None : FName(*SelectedFamilyName);
+	TSet<FString> AddedSameFamilyModelIds;
+	TSet<FString> AddedVariantPaths;
+	for (int32 Index = 0; Index < Catalog.Num(); ++Index)
+	{
+		const FMassBattleGalleryUnitEntry& Entry = Catalog[Index];
+		const FString FamilyPath = Entry.FamilyId.IsNone() ? FString() : Entry.FamilyId.ToString();
+		FString EntryFamilyName;
+		FString EntryModelName;
+		if (!FamilyPath.Split(TEXT("|"), &EntryFamilyName, &EntryModelName))
+		{
+			EntryFamilyName = FamilyPath;
+			EntryModelName = Entry.DisplayName.ToString();
+		}
+		if (SameFamilyList && !SelectedFamilyId.IsNone()
+			&& EntryFamilyName == SelectedFamilyName
+			&& EntryModelName != SelectedModelName
+			&& (!SelectedUnit || !SelectedUnit->GetPathName().Equals(Entry.ObjectPath, ESearchCase::IgnoreCase)))
+		{
+			const FString SameFamilyModelId = Entry.FactionId.ToString() + TEXT("|") + EntryModelName;
+			if (!AddedSameFamilyModelIds.Contains(SameFamilyModelId))
+			{
+				AddedSameFamilyModelIds.Add(SameFamilyModelId);
+				FString FactionName = Entry.FactionName.ToString();
+				FactionName.RemoveFromEnd(TEXT("单位"));
+				const FText FamilyLabel = FText::Format(
+					NSLOCTEXT("MassBattleUnitGallery", "SameFamilyOption", "{0} · {1}"),
+					FText::FromString(FactionName),
+					Entry.DisplayName);
+				AddDirectoryButton(SameFamilyList, Index, FamilyLabel, false);
+				++SameFamilyCount;
+			}
+		}
+		if (SkinVariantList && SelectedEntry && CatalogRows.Contains(Index)
+			&& EntryFamilyName == SelectedFamilyName
+			&& EntryModelName == SelectedModelName
+			&& Entry.FactionId == SelectedEntry->FactionId
+			&& !Entry.ObjectPath.Equals(SelectedEntry->ObjectPath, ESearchCase::IgnoreCase)
+			&& !AddedVariantPaths.Contains(Entry.ObjectPath))
+		{
+			AddedVariantPaths.Add(Entry.ObjectPath);
+			const FText VariantLabel = Entry.DisplayName;
+			AddDirectoryButton(SkinVariantList, Index, VariantLabel, false);
+			++SkinVariantCount;
+		}
 	}
 
 	if (SameFamilyList)
@@ -1083,19 +1137,13 @@ void UMassBattleUnitGalleryWidget::RebuildCatalogList()
 		SkinVariantHeader->SetVisibility(
 			SkinVariantCount > 0 ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	}
-		if (UTextBlock* FamilyHeader = Cast<UTextBlock>(
-			WidgetTree->FindWidget(TEXT("SameFamilyButtonLabel"))))
-		{
-			FamilyHeader->SetText(FText::Format(
-							NSLOCTEXT("MassBattleUnitGallery", "SameFamilyCount", "同类 · {0}"),
-							FText::AsNumber(SameFamilyCount)));
-		}
-		if (SelectionModeText)
-		{
-			SelectionModeText->SetText(FText::Format(
-				NSLOCTEXT("MassBattleUnitGallery", "GalleryUnitCount", "当前显示 {0} 个单位"),
-				FText::AsNumber(VisibleCount)));
-		}
+	if (UTextBlock* FamilyHeader = Cast<UTextBlock>(
+		WidgetTree->FindWidget(TEXT("SameFamilyButtonLabel"))))
+	{
+		FamilyHeader->SetText(FText::Format(
+			NSLOCTEXT("MassBattleUnitGallery", "SameFamilyCount", "同类 · {0}"),
+			FText::AsNumber(SameFamilyCount)));
+	}
 }
 
 void UMassBattleUnitGalleryWidget::RebuildBehaviorList()
@@ -1490,8 +1538,12 @@ void UMassBattleUnitGalleryWidget::HandleUnitChosen(const int32 CatalogIndex)
 
 void UMassBattleUnitGalleryWidget::HandleSearchChanged(const FText& Text)
 {
-	SearchString = Text.ToString().TrimStartAndEnd();
-	RebuildCatalogList();
+	const FString NewSearch = Text.ToString().TrimStartAndEnd();
+	if (!SearchString.Equals(NewSearch, ESearchCase::IgnoreCase))
+	{
+		SearchString = NewSearch;
+		RebuildCatalogList();
+	}
 }
 
 void UMassBattleUnitGalleryWidget::HandleDirectoryChanged(
@@ -1532,7 +1584,15 @@ void UMassBattleUnitGalleryWidget::HandleBehaviorCommand(const int32 EncodedComm
 
 void UMassBattleUnitGalleryWidget::HandleStageChanged()
 {
-	RebuildCatalogList();
+	// When discovery finishes after NativeConstruct, build the initial rows once.
+	if (!DisplayedCatalogIndex.IsSet())
+	{
+		RebuildCatalogList();
+	}
+	else
+	{
+		RefreshCatalogSelection();
+	}
 	RebuildBehaviorList();
 	RefreshDetails();
 }
@@ -1680,7 +1740,7 @@ void UMassBattleUnitGalleryWidget::AddDirectoryButton(
 	Button->InitializeForCatalogIndex(CatalogIndex);
 	Button->OnUnitButtonClicked.AddDynamic(this, &UMassBattleUnitGalleryWidget::HandleUnitChosen);
 	Button->SetToolTipText(Label);
-	Button->SetBackgroundColor(bSelected ? FLinearColor(0.78f, 0.68f, 0.43f, 1.0f) : FLinearColor::White);
+	Button->SetBackgroundColor(bSelected ? SelectedRowColor : FLinearColor::White);
 	UTextBlock* ButtonText = WidgetTree->ConstructWidget<UTextBlock>();
 	ButtonText->SetText(Label);
 	ButtonText->SetColorAndOpacity(FSlateColor(FLinearColor(0.80f, 0.78f, 0.68f, 1.0f)));

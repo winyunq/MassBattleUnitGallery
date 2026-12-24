@@ -1,4 +1,4 @@
-#include "MassBattleUnitGalleryStage.h"
+﻿#include "MassBattleUnitGalleryStage.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -110,7 +110,7 @@ public:
 			const auto Pointer = [&]()
 			{
 				return FPointerEvent(FSlateApplication::CursorPointerIndex, Point, Point, Pressed,
-					EKeys::LeftMouseButton, 0.f, FModifierKeysState(), TOptional<int32>(0));
+					EKeys::LeftMouseButton, 0.f, FModifierKeysState());
 			};
 			const bool bHandled = Slate.RoutePointerDownEvent(Path, Pointer()).IsEventHandled();
 			Pressed.Reset();

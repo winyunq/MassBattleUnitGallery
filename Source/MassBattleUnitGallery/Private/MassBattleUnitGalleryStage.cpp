@@ -32,6 +32,7 @@
 #include "ImageUtils.h"
 #include "MassAPISubsystem.h"
 #include "MassBattleStructs.h"
+#include "Rendering/MassBattleSceneModel.h"
 #include "MBSTSingleTurretBlueprintLibrary.h"
 #include "MBSTSingleTurretTypes.h"
 #include "MassBattleUnitGalleryPawn.h"
@@ -1474,17 +1475,55 @@ TArray<int32> AMassBattleUnitGalleryStage::GetValidBehaviorSlots(const EMassBatt
 {
 	TArray<int32> Slots;
 	const FAnimData* AnimData = GetBehaviorAnimData(Behavior);
-	if (!AnimData)
+	if (AnimData)
 	{
-		return Slots;
-	}
-	for (int32 Slot = 0; Slot < AnimationHelpers::SlotsPerBucket; ++Slot)
-	{
-		const FVector4f Record = AnimationHelpers::GetDataFromIndex(*AnimData, Slot);
-		// The native montage player rejects missing rows and empty frame intervals.
-		if (Record.X >= 0.0f && Record.X < AnimationHelpers::INVALID_ANIM_INDEX && Record.W > Record.Z)
+		for (int32 Slot = 0; Slot < AnimationHelpers::SlotsPerBucket; ++Slot)
 		{
-			Slots.Add(Slot);
+			const FVector4f Record = AnimationHelpers::GetDataFromIndex(*AnimData, Slot);
+			// The native montage player rejects missing rows and empty frame intervals.
+			if (Record.X >= 0.0f && Record.X < AnimationHelpers::INVALID_ANIM_INDEX && Record.W > Record.Z)
+			{
+				Slots.Add(Slot);
+			}
+		}
+	}
+	if (Slots.IsEmpty() && PrimaryUnit && !PrimaryUnit->Visualize.SoftBindingActorClass.IsNull())
+	{
+		if (UClass* ActorClass = PrimaryUnit->Visualize.SoftBindingActorClass.LoadSynchronous())
+		{
+			if (const AMassBattleSceneModel* SceneCDO = Cast<AMassBattleSceneModel>(ActorClass->GetDefaultObject()))
+			{
+				EAnimState TargetState = EAnimState::Idle;
+				switch (Behavior)
+				{
+				case EMassBattleGalleryBehavior::Idle: TargetState = EAnimState::Idle; break;
+				case EMassBattleGalleryBehavior::Move: TargetState = EAnimState::Move; break;
+				case EMassBattleGalleryBehavior::Fall: TargetState = EAnimState::Falling; break;
+				case EMassBattleGalleryBehavior::Appear: TargetState = EAnimState::Appearing; break;
+				case EMassBattleGalleryBehavior::Attack: TargetState = EAnimState::Attacking; break;
+				case EMassBattleGalleryBehavior::Hit: TargetState = EAnimState::BeingHit; break;
+				case EMassBattleGalleryBehavior::Death: TargetState = EAnimState::Dying; break;
+				default: TargetState = EAnimState::Idle; break;
+				}
+				TSet<FString> SeenClipNames;
+				for (const FMassBattleSceneClip& Clip : SceneCDO->Clips)
+				{
+					if (Clip.State == TargetState && Clip.Sequence)
+					{
+						FString BaseName = Clip.Sequence->GetName();
+						while (!BaseName.IsEmpty() && FChar::IsDigit(BaseName[BaseName.Len() - 1]))
+						{
+							BaseName.LeftChopInline(1);
+						}
+						SeenClipNames.Add(BaseName);
+					}
+				}
+				const int32 Count = FMath::Min(SeenClipNames.Num(), AnimationHelpers::SlotsPerBucket);
+				for (int32 i = 0; i < Count; ++i)
+				{
+					Slots.Add(i);
+				}
+			}
 		}
 	}
 	return Slots;

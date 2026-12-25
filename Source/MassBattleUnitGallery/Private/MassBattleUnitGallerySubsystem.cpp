@@ -634,6 +634,29 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 		{
 			Entry.TechnologyId = FName(TEXT("RTS.Production.Shipyard"));
 		}
+		if (Entry.DisplayName.ToString().Equals(TEXT("Unit"), ESearchCase::IgnoreCase))
+		{
+			TArray<FString> Segs;
+			Asset.PackagePath.ToString().ParseIntoArray(Segs, TEXT("/"), true);
+			const FString UnitSeg = Segs.Num() >= 1 ? Segs.Last() : Asset.AssetName.ToString();
+			const FString CatSeg = Segs.Num() >= 2 ? Segs[Segs.Num() - 2] : FString();
+			FString Label = UnitSeg;
+			if (CatSeg.Equals(TEXT("AntiTankGun"), ESearchCase::IgnoreCase)) Label = TEXT("反坦克炮");
+			else if (CatSeg.Equals(TEXT("MediumTank"), ESearchCase::IgnoreCase)) Label = TEXT("中型坦克");
+			else if (CatSeg.Equals(TEXT("HeavyTank"), ESearchCase::IgnoreCase)) Label = TEXT("重型坦克");
+			else if (CatSeg.Equals(TEXT("LightTank"), ESearchCase::IgnoreCase)) Label = TEXT("轻型坦克");
+			else if (CatSeg.Equals(TEXT("MainBattleTank"), ESearchCase::IgnoreCase)) Label = TEXT("主战坦克");
+			else if (CatSeg.Equals(TEXT("TankDestroyer"), ESearchCase::IgnoreCase)) Label = TEXT("坦克歼击车");
+			else if (CatSeg.Equals(TEXT("AssaultGun"), ESearchCase::IgnoreCase)) Label = TEXT("突击炮");
+			else if (CatSeg.Equals(TEXT("ArmoredCar"), ESearchCase::IgnoreCase)) Label = TEXT("装甲侦察车");
+			else if (CatSeg.Equals(TEXT("AntiAirVehicle"), ESearchCase::IgnoreCase)) Label = TEXT("防空车");
+			else if (CatSeg.Equals(TEXT("SelfPropelledArtillery"), ESearchCase::IgnoreCase)) Label = TEXT("自行火炮");
+			else if (CatSeg.Equals(TEXT("RocketArtillery"), ESearchCase::IgnoreCase)) Label = TEXT("火箭炮");
+			if (Entry.FamilyId.IsNone()) Entry.FamilyId = FName(*Label);
+			Entry.DisplayName = (Entry.FactionId == FName(TEXT("通用单位")) || Label == UnitSeg)
+				? FText::FromString(Label)
+				: FText::FromString(Label + TEXT("（") + UnitSeg + TEXT("）"));
+		}
 		if (Entry.TechnologyName.IsEmpty())
 		{
 			Entry.TechnologyName = NSLOCTEXT("MassBattleUnitGallery", "OtherLine", "其他");

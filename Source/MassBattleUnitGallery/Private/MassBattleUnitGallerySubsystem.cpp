@@ -634,6 +634,52 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 		{
 			Entry.TechnologyId = FName(TEXT("RTS.Production.Shipyard"));
 		}
+		if (Entry.FamilyId.IsNone())
+		{
+			const FString UnitSeg = FPaths::GetCleanFilename(Asset.PackagePath.ToString());
+			static const TMap<FString, FString> FolderToFamily = {
+				{ TEXT("EarlyMediumTank"), TEXT("早期中型坦克") },
+				{ TEXT("ImprovedMediumTank"), TEXT("改进中型坦克") },
+				{ TEXT("AdvancedMediumTank"), TEXT("先进中型坦克") },
+				{ TEXT("CommonMainBattleTank"), TEXT("主战坦克") },
+				{ TEXT("LegacyTank"), TEXT("老式坦克") },
+				{ TEXT("MachineGunTank"), TEXT("机枪坦克") },
+				{ TEXT("EarlyHeavyTank"), TEXT("早期重型坦克") },
+				{ TEXT("ImprovedHeavyTank"), TEXT("改进重型坦克") },
+				{ TEXT("AdvancedHeavyTank"), TEXT("先进重型坦克") },
+				{ TEXT("SuperHeavyTank"), TEXT("超重型坦克") },
+				{ TEXT("CommonAssaultGun"), TEXT("突击炮") },
+				{ TEXT("EarlyTankDestroyer"), TEXT("早期坦克歼击车") },
+				{ TEXT("ImprovedTankDestroyer"), TEXT("改进坦克歼击车") },
+				{ TEXT("AdvancedTankDestroyer"), TEXT("先进坦克歼击车") },
+				{ TEXT("EarlyAntiTankGun"), TEXT("早期反坦克炮") },
+				{ TEXT("ImprovedAntiTankGun"), TEXT("改进反坦克炮") },
+				{ TEXT("AdvancedAntiTankGun"), TEXT("先进反坦克炮") },
+				{ TEXT("EarlyAntiAirVehicle"), TEXT("早期防空车") },
+				{ TEXT("ImprovedAntiAirVehicle"), TEXT("改进防空车") },
+				{ TEXT("AdvancedAntiAirVehicle"), TEXT("先进防空车") },
+				{ TEXT("EarlySelfPropelledArtillery"), TEXT("早期自行火炮") },
+				{ TEXT("ImprovedSelfPropelledArtillery"), TEXT("改进自行火炮") },
+				{ TEXT("AdvancedSelfPropelledArtillery"), TEXT("先进自行火炮") },
+				{ TEXT("CommonArmoredCar"), TEXT("装甲侦察车") },
+				{ TEXT("ImprovedRocketArtillery"), TEXT("改进火箭炮") },
+				{ TEXT("AdvancedRocketArtillery"), TEXT("先进火箭炮") },
+				{ TEXT("CommonArmoredPersonnelCarrier"), TEXT("装甲运兵车") },
+				{ TEXT("CommonAmphibiousVehicle"), TEXT("登陆车") },
+			};
+			if (const FString* Mapped = FolderToFamily.Find(UnitSeg))
+			{
+				Entry.FamilyId = FName(**Mapped);
+				if (Entry.FactionId == FName(TEXT("通用单位")))
+				{
+					Entry.DisplayName = FText::FromString(*Mapped);
+				}
+			}
+			else if (UnitSeg.Contains(TEXT("AntiTankGun"), ESearchCase::IgnoreCase))
+			{
+				Entry.FamilyId = FName(TEXT("反坦克炮"));
+			}
+		}
 		if (Entry.TechnologyName.IsEmpty())
 		{
 			Entry.TechnologyName = NSLOCTEXT("MassBattleUnitGallery", "OtherLine", "其他");

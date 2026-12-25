@@ -194,5 +194,14 @@ FText GetMassBattleGalleryUnitDisplayName(const UMassBattleAgentConfigDataAsset*
 			}
 		}
 	}
-	return FText::FromString(MakeEnglishUnitName(Unit->GetName()));
+	FString FallbackName = Unit->GetName();
+	if (FallbackName.Equals(TEXT("Unit"), ESearchCase::IgnoreCase))
+	{
+		const FString FolderName = FPaths::GetCleanFilename(FPackageName::GetLongPackagePath(Unit->GetOutermost()->GetName()));
+		if (!FolderName.IsEmpty())
+		{
+			FallbackName = FolderName;
+		}
+	}
+	return LocalizeName(MakeEnglishUnitName(FallbackName));
 }

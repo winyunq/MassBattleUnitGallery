@@ -537,147 +537,180 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 					: NSLOCTEXT("MassBattleUnitGallery", "InfantryLine", "步兵");
 			}
 		}
-		else if (Entry.ObjectPath.Contains(TEXT("/Barracks/"), ESearchCase::IgnoreCase))
+		// Single source of truth for 4-level /Game/Unit/<Country>/<Building>/<Category>/<Unit>/Unit layout:
+		// L1 = Country (skin), L2 = Production Building, L3 = Technology Line (category), L4 = Specific Unit (merged across countries).
 		{
-			TArray<FString> Segments;
-			Asset.PackagePath.ToString().ParseIntoArray(Segments, TEXT("/"), true);
-			const int32 BarracksIdx = Segments.IndexOfByPredicate([](const FString& Seg)
+			TArray<FString> Segs;
+			Asset.PackagePath.ToString().ParseIntoArray(Segs, TEXT("/"), true);
+			// Expected: ["Game", "Unit", L1_Country, L2_Building, L3_Category, L4_Unit]
+			if (Segs.Num() >= 6 && Segs[0].Equals(TEXT("Game"), ESearchCase::IgnoreCase) && Segs[1].Equals(TEXT("Unit"), ESearchCase::IgnoreCase))
 			{
-				return Seg.Equals(TEXT("Barracks"), ESearchCase::IgnoreCase);
-			});
-			const FString CategorySeg = (BarracksIdx != INDEX_NONE && Segments.IsValidIndex(BarracksIdx + 1)) ? Segments[BarracksIdx + 1] : FString();
-			const FString UnitSeg = (BarracksIdx != INDEX_NONE && Segments.IsValidIndex(BarracksIdx + 2)) ? Segments[BarracksIdx + 2] : Asset.AssetName.ToString();
+				const FString& L2 = Segs[3];
+				const FString& L3 = Segs[4];
+				const FString& L4 = Segs[5];
 
-			FString GenericName;
-			bool bIsOfficer = false;
-			if (CategorySeg.Equals(TEXT("Officer"), ESearchCase::IgnoreCase) || UnitSeg.Contains(TEXT("Officer"), ESearchCase::IgnoreCase))
-			{
-				GenericName = TEXT("军官");
-				bIsOfficer = true;
-			}
-			else if (CategorySeg.Equals(TEXT("Infantry"), ESearchCase::IgnoreCase))
-			{
-				if (UnitSeg.Contains(TEXT("Advanced"), ESearchCase::IgnoreCase)) GenericName = TEXT("先进步枪");
-				else if (UnitSeg.Contains(TEXT("Improved"), ESearchCase::IgnoreCase) || UnitSeg.Contains(TEXT("Zhongzheng"), ESearchCase::IgnoreCase)) GenericName = TEXT("改进步枪");
-				else GenericName = TEXT("早期步枪");
-			}
-			else if (CategorySeg.Equals(TEXT("MachineGunner"), ESearchCase::IgnoreCase))
-			{
-				if (UnitSeg.Contains(TEXT("Advanced"), ESearchCase::IgnoreCase)) GenericName = TEXT("先进机枪兵");
-				else if (UnitSeg.Contains(TEXT("Improved"), ESearchCase::IgnoreCase) || UnitSeg.Contains(TEXT("ZB26"), ESearchCase::IgnoreCase)) GenericName = TEXT("改进机枪兵");
-				else GenericName = TEXT("早期机枪兵");
-			}
-			else if (CategorySeg.Equals(TEXT("AntiTankInfantry"), ESearchCase::IgnoreCase))
-			{
-				if (UnitSeg.Contains(TEXT("Advanced"), ESearchCase::IgnoreCase)) GenericName = TEXT("先进反坦克兵");
-				else if (UnitSeg.Contains(TEXT("Improved"), ESearchCase::IgnoreCase)) GenericName = TEXT("改进反坦克兵");
-				else if (UnitSeg.Contains(TEXT("Early"), ESearchCase::IgnoreCase)) GenericName = TEXT("早期反坦克兵");
-				else GenericName = TEXT("反坦克兵");
-			}
-			else if (CategorySeg.Equals(TEXT("SpecialInfantry"), ESearchCase::IgnoreCase))
-			{
-				if (UnitSeg.Contains(TEXT("Mortar"), ESearchCase::IgnoreCase)) GenericName = TEXT("迫击炮班");
-				else if (UnitSeg.Contains(TEXT("Flamethrower"), ESearchCase::IgnoreCase)) GenericName = TEXT("喷火兵");
-				else GenericName = TEXT("特种步兵");
-			}
-			else
-			{
-				GenericName = TEXT("步兵");
-			}
+				const bool bIsKnownBuilding =
+					L2.Equals(TEXT("Barracks"), ESearchCase::IgnoreCase)
+					|| L2.Equals(TEXT("TankFactory"), ESearchCase::IgnoreCase)
+					|| L2.Equals(TEXT("VehicleFactory"), ESearchCase::IgnoreCase)
+					|| L2.Equals(TEXT("Airfield"), ESearchCase::IgnoreCase)
+					|| L2.Equals(TEXT("Shipyard"), ESearchCase::IgnoreCase);
 
-			Entry.FamilyId = FName(*GenericName);
-			Entry.DisplayName = (Entry.FactionId == FName(TEXT("通用单位")))
-				? FText::FromString(GenericName)
-				: FText::FromString(GenericName + TEXT("（") + UnitSeg + TEXT("）"));
-			Entry.TechnologyId = FName(TEXT("RTS.Production.Barracks"));
-			Entry.TechnologyName = bIsOfficer
-				? NSLOCTEXT("MassBattleUnitGallery", "OfficerLine", "指挥与工程")
-				: NSLOCTEXT("MassBattleUnitGallery", "InfantryLine", "步兵");
-		}
-		else if (Asset.AssetName == FName(TEXT("Soviet_BM_13_Katyusha")))
-		{
-			Entry.FamilyId = FName(TEXT("改进火箭炮|BM13"));
-			Entry.DisplayName = NSLOCTEXT("MassBattleUnitGallery", "BM13Katyusha", "BM-13 喀秋莎");
-			Entry.TechnologyId = FName(TEXT("RTS.Production.VehicleFactory"));
-			Entry.TechnologyName = NSLOCTEXT("MassBattleUnitGallery", "RocketArtilleryLine", "火箭炮");
-		}
-		if (Entry.ObjectPath.Contains(TEXT("/MediumTank/"), ESearchCase::IgnoreCase)
-			|| Entry.ObjectPath.Contains(TEXT("/HeavyTank/"), ESearchCase::IgnoreCase)
-			|| Entry.ObjectPath.Contains(TEXT("/LightTank/"), ESearchCase::IgnoreCase)
-			|| Entry.ObjectPath.Contains(TEXT("/MainBattleTank/"), ESearchCase::IgnoreCase)
-			|| Entry.ObjectPath.Contains(TEXT("/TankDestroyer/"), ESearchCase::IgnoreCase)
-			|| Entry.ObjectPath.Contains(TEXT("/AssaultGun/"), ESearchCase::IgnoreCase))
-		{
-			Entry.TechnologyId = FName(TEXT("RTS.Production.TankFactory"));
-		}
-		else if (Entry.ObjectPath.Contains(TEXT("/AntiTankGun/"), ESearchCase::IgnoreCase)
-			|| Entry.ObjectPath.Contains(TEXT("/ArmoredCar/"), ESearchCase::IgnoreCase)
-			|| Entry.ObjectPath.Contains(TEXT("/AntiAirVehicle/"), ESearchCase::IgnoreCase)
-			|| Entry.ObjectPath.Contains(TEXT("/SelfPropelledArtillery/"), ESearchCase::IgnoreCase)
-			|| Entry.ObjectPath.Contains(TEXT("/RocketArtillery/"), ESearchCase::IgnoreCase)
-			|| Entry.ObjectPath.Contains(TEXT("/Halftrack/"), ESearchCase::IgnoreCase)
-			|| Entry.ObjectPath.Contains(TEXT("/ArmoredPersonnelCarrier/"), ESearchCase::IgnoreCase)
-			|| Entry.ObjectPath.Contains(TEXT("/AmphibiousVehicle/"), ESearchCase::IgnoreCase)
-			|| Entry.ObjectPath.Contains(TEXT("/VehicleFactory/"), ESearchCase::IgnoreCase))
-		{
-			Entry.TechnologyId = FName(TEXT("RTS.Production.VehicleFactory"));
-		}
-		else if (Entry.ObjectPath.Contains(TEXT("/TankFactory/"), ESearchCase::IgnoreCase))
-		{
-			Entry.TechnologyId = FName(TEXT("RTS.Production.TankFactory"));
-		}
-		else if (Entry.ObjectPath.Contains(TEXT("/Airfield/"), ESearchCase::IgnoreCase))
-		{
-			Entry.TechnologyId = FName(TEXT("RTS.Production.Airfield"));
-		}
-		else if (Entry.ObjectPath.Contains(TEXT("/Shipyard/"), ESearchCase::IgnoreCase))
-		{
-			Entry.TechnologyId = FName(TEXT("RTS.Production.Shipyard"));
-		}
-		if (Entry.FamilyId.IsNone())
-		{
-			const FString UnitSeg = FPaths::GetCleanFilename(Asset.PackagePath.ToString());
-			static const TMap<FString, FString> FolderToFamily = {
-				{ TEXT("EarlyMediumTank"), TEXT("早期中型坦克") },
-				{ TEXT("ImprovedMediumTank"), TEXT("改进中型坦克") },
-				{ TEXT("AdvancedMediumTank"), TEXT("先进中型坦克") },
-				{ TEXT("CommonMainBattleTank"), TEXT("主战坦克") },
-				{ TEXT("LegacyTank"), TEXT("老式坦克") },
-				{ TEXT("MachineGunTank"), TEXT("机枪坦克") },
-				{ TEXT("EarlyHeavyTank"), TEXT("早期重型坦克") },
-				{ TEXT("ImprovedHeavyTank"), TEXT("改进重型坦克") },
-				{ TEXT("AdvancedHeavyTank"), TEXT("先进重型坦克") },
-				{ TEXT("SuperHeavyTank"), TEXT("超重型坦克") },
-				{ TEXT("CommonAssaultGun"), TEXT("突击炮") },
-				{ TEXT("EarlyTankDestroyer"), TEXT("早期坦克歼击车") },
-				{ TEXT("ImprovedTankDestroyer"), TEXT("改进坦克歼击车") },
-				{ TEXT("AdvancedTankDestroyer"), TEXT("先进坦克歼击车") },
-				{ TEXT("EarlyAntiTankGun"), TEXT("早期反坦克炮") },
-				{ TEXT("ImprovedAntiTankGun"), TEXT("改进反坦克炮") },
-				{ TEXT("AdvancedAntiTankGun"), TEXT("先进反坦克炮") },
-				{ TEXT("EarlyAntiAirVehicle"), TEXT("早期防空车") },
-				{ TEXT("ImprovedAntiAirVehicle"), TEXT("改进防空车") },
-				{ TEXT("AdvancedAntiAirVehicle"), TEXT("先进防空车") },
-				{ TEXT("EarlySelfPropelledArtillery"), TEXT("早期自行火炮") },
-				{ TEXT("ImprovedSelfPropelledArtillery"), TEXT("改进自行火炮") },
-				{ TEXT("AdvancedSelfPropelledArtillery"), TEXT("先进自行火炮") },
-				{ TEXT("CommonArmoredCar"), TEXT("装甲侦察车") },
-				{ TEXT("ImprovedRocketArtillery"), TEXT("改进火箭炮") },
-				{ TEXT("AdvancedRocketArtillery"), TEXT("先进火箭炮") },
-				{ TEXT("CommonArmoredPersonnelCarrier"), TEXT("装甲运兵车") },
-				{ TEXT("CommonAmphibiousVehicle"), TEXT("登陆车") },
-			};
-			if (const FString* Mapped = FolderToFamily.Find(UnitSeg))
-			{
-				Entry.FamilyId = FName(**Mapped);
-				if (Entry.FactionId == FName(TEXT("通用单位")))
+				if (bIsKnownBuilding)
 				{
-					Entry.DisplayName = FText::FromString(*Mapped);
+					// L2 -> Production Building (keep Tank/TD/AssaultGun in TankFactory even if source folder said VehicleFactory)
+					if (L2.Equals(TEXT("Barracks"), ESearchCase::IgnoreCase))
+					{
+						Entry.TechnologyId = FName(TEXT("RTS.Production.Barracks"));
+					}
+					else if (L2.Equals(TEXT("Airfield"), ESearchCase::IgnoreCase))
+					{
+						Entry.TechnologyId = FName(TEXT("RTS.Production.Airfield"));
+					}
+					else if (L2.Equals(TEXT("Shipyard"), ESearchCase::IgnoreCase))
+					{
+						Entry.TechnologyId = FName(TEXT("RTS.Production.Shipyard"));
+					}
+					else if (L3.Equals(TEXT("MediumTank"), ESearchCase::IgnoreCase)
+						|| L3.Equals(TEXT("HeavyTank"), ESearchCase::IgnoreCase)
+						|| L3.Equals(TEXT("LightTank"), ESearchCase::IgnoreCase)
+						|| L3.Equals(TEXT("MainBattleTank"), ESearchCase::IgnoreCase)
+						|| L3.Equals(TEXT("TankDestroyer"), ESearchCase::IgnoreCase)
+						|| L3.Equals(TEXT("AssaultGun"), ESearchCase::IgnoreCase)
+						|| L2.Equals(TEXT("TankFactory"), ESearchCase::IgnoreCase))
+					{
+						Entry.TechnologyId = FName(TEXT("RTS.Production.TankFactory"));
+					}
+					else
+					{
+						Entry.TechnologyId = FName(TEXT("RTS.Production.VehicleFactory"));
+					}
+
+					// L3 -> Technology Line (row 3)
+					static const TMap<FString, FString> L3ToLine = {
+						{ TEXT("Officer"), TEXT("指挥与工程") },
+						{ TEXT("Infantry"), TEXT("步兵") },
+						{ TEXT("MachineGunner"), TEXT("步兵") },
+						{ TEXT("AntiTankInfantry"), TEXT("步兵") },
+						{ TEXT("SpecialInfantry"), TEXT("步兵") },
+						{ TEXT("MediumTank"), TEXT("中型坦克") },
+						{ TEXT("LightTank"), TEXT("中型坦克") },
+						{ TEXT("MainBattleTank"), TEXT("中型坦克") },
+						{ TEXT("HeavyTank"), TEXT("重型坦克") },
+						{ TEXT("TankDestroyer"), TEXT("坦克歼击车") },
+						{ TEXT("AssaultGun"), TEXT("坦克歼击车") },
+						{ TEXT("AntiTankGun"), TEXT("反坦克炮") },
+						{ TEXT("AntiAirVehicle"), TEXT("防空车") },
+						{ TEXT("ArmoredCar"), TEXT("装甲侦察车") },
+						{ TEXT("SelfPropelledArtillery"), TEXT("自行火炮") },
+						{ TEXT("RocketArtillery"), TEXT("火箭炮") },
+						{ TEXT("ArmoredPersonnelCarrier"), TEXT("运输战车") },
+						{ TEXT("AmphibiousVehicle"), TEXT("运输战车") },
+						{ TEXT("Halftrack"), TEXT("运输战车") },
+						{ TEXT("Fighter"), TEXT("战斗机") },
+						{ TEXT("AttackAircraft"), TEXT("强击机") },
+						{ TEXT("TacticalBomber"), TEXT("轰炸机") },
+						{ TEXT("StrategicBomber"), TEXT("轰炸机") },
+						{ TEXT("TorpedoBomber"), TEXT("轰炸机") },
+						{ TEXT("TransportAircraft"), TEXT("运输机") },
+					};
+					if (L2.Equals(TEXT("Shipyard"), ESearchCase::IgnoreCase))
+					{
+						Entry.TechnologyName = NSLOCTEXT("MassBattleUnitGallery", "NavalLine", "海军");
+					}
+					else if (const FString* Line = L3ToLine.Find(L3))
+					{
+						Entry.TechnologyName = FText::FromString(*Line);
+					}
+
+					// L4 -> Canonical Unit Row (shared across countries so Common is default & countries are skins)
+					static const TMap<FString, FString> L4ToFamily = {
+						{ TEXT("EarlyInfantry"), TEXT("早期步枪") },
+						{ TEXT("ImprovedInfantry"), TEXT("改进步枪") },
+						{ TEXT("AdvancedInfantry"), TEXT("先进步枪") },
+						{ TEXT("EarlyMachineGunner"), TEXT("早期机枪兵") },
+						{ TEXT("ImprovedMachineGunner"), TEXT("改进机枪兵") },
+						{ TEXT("AdvancedMachineGunner"), TEXT("先进机枪兵") },
+						{ TEXT("EarlyAntiTankInfantry"), TEXT("早期反坦克兵") },
+						{ TEXT("ImprovedAntiTankInfantry"), TEXT("改进反坦克兵") },
+						{ TEXT("AdvancedAntiTankInfantry"), TEXT("先进反坦克兵") },
+						{ TEXT("MortarSquad"), TEXT("迫击炮班") },
+						{ TEXT("EarlyMediumTank"), TEXT("早期中型坦克") },
+						{ TEXT("ImprovedMediumTank"), TEXT("改进中型坦克") },
+						{ TEXT("AdvancedMediumTank"), TEXT("先进中型坦克") },
+						{ TEXT("CommonMainBattleTank"), TEXT("主战坦克") },
+						{ TEXT("LegacyTank"), TEXT("老式坦克") },
+						{ TEXT("MachineGunTank"), TEXT("机枪坦克") },
+						{ TEXT("EarlyHeavyTank"), TEXT("早期重型坦克") },
+						{ TEXT("ImprovedHeavyTank"), TEXT("改进重型坦克") },
+						{ TEXT("AdvancedHeavyTank"), TEXT("先进重型坦克") },
+						{ TEXT("SuperHeavyTank"), TEXT("超重型坦克") },
+						{ TEXT("CommonAssaultGun"), TEXT("突击炮") },
+						{ TEXT("EarlyTankDestroyer"), TEXT("早期坦克歼击车") },
+						{ TEXT("ImprovedTankDestroyer"), TEXT("改进坦克歼击车") },
+						{ TEXT("AdvancedTankDestroyer"), TEXT("先进坦克歼击车") },
+						{ TEXT("EarlyAntiTankGun"), TEXT("早期反坦克炮") },
+						{ TEXT("ImprovedAntiTankGun"), TEXT("改进反坦克炮") },
+						{ TEXT("AdvancedAntiTankGun"), TEXT("先进反坦克炮") },
+						{ TEXT("EarlyAntiAirVehicle"), TEXT("早期防空车") },
+						{ TEXT("ImprovedAntiAirVehicle"), TEXT("改进防空车") },
+						{ TEXT("AdvancedAntiAirVehicle"), TEXT("先进防空车") },
+						{ TEXT("EarlySelfPropelledArtillery"), TEXT("早期自行火炮") },
+						{ TEXT("ImprovedSelfPropelledArtillery"), TEXT("改进自行火炮") },
+						{ TEXT("AdvancedSelfPropelledArtillery"), TEXT("先进自行火炮") },
+						{ TEXT("CommonArmoredCar"), TEXT("装甲侦察车") },
+						{ TEXT("ImprovedRocketArtillery"), TEXT("改进火箭炮") },
+						{ TEXT("AdvancedRocketArtillery"), TEXT("先进火箭炮") },
+						{ TEXT("CommonArmoredPersonnelCarrier"), TEXT("装甲运兵车") },
+						{ TEXT("CommonAmphibiousVehicle"), TEXT("登陆车") },
+						{ TEXT("EarlyFighter"), TEXT("早期战斗机") },
+						{ TEXT("ImprovedFighter"), TEXT("改进战斗机") },
+						{ TEXT("AdvancedFighter"), TEXT("先进战斗机") },
+						{ TEXT("JetFighter"), TEXT("喷气战斗机") },
+						{ TEXT("DiveBomber"), TEXT("俯冲轰炸机") },
+						{ TEXT("ArmoredAttackAircraft"), TEXT("装甲强击机") },
+						{ TEXT("EarlyTacticalBomber"), TEXT("早期战术轰炸机") },
+						{ TEXT("ImprovedTacticalBomber"), TEXT("改进战术轰炸机") },
+						{ TEXT("HeavyStrategicBomber"), TEXT("重型战略轰炸机") },
+						{ TEXT("AdvancedStrategicBomber"), TEXT("先进战略轰炸机") },
+						{ TEXT("CommonTorpedoBomber"), TEXT("鱼雷轰炸机") },
+						{ TEXT("CommonTransportAircraft"), TEXT("运输机") },
+					};
+					FString FamilyLabel;
+					if (const FString* Exact = L4ToFamily.Find(L4))
+					{
+						FamilyLabel = *Exact;
+					}
+					else if (L3.Equals(TEXT("Infantry"), ESearchCase::IgnoreCase))
+					{
+						FamilyLabel = L4.Contains(TEXT("Zhongzheng"), ESearchCase::IgnoreCase) ? TEXT("改进步枪") : TEXT("早期步枪");
+					}
+					else if (L3.Equals(TEXT("MachineGunner"), ESearchCase::IgnoreCase))
+					{
+						FamilyLabel = TEXT("改进机枪兵");
+					}
+					else if (L3.Equals(TEXT("AntiTankInfantry"), ESearchCase::IgnoreCase))
+					{
+						FamilyLabel = TEXT("反坦克兵");
+					}
+					else if (L3.Equals(TEXT("SpecialInfantry"), ESearchCase::IgnoreCase))
+					{
+						FamilyLabel = L4.Contains(TEXT("Mortar"), ESearchCase::IgnoreCase) ? TEXT("迫击炮班") : TEXT("特种步兵");
+					}
+					else if (L3.Equals(TEXT("AntiTankGun"), ESearchCase::IgnoreCase))
+					{
+						FamilyLabel = TEXT("反坦克炮");
+					}
+					else
+					{
+						FamilyLabel = L4;
+					}
+					Entry.FamilyId = FName(*FamilyLabel);
+					if (Entry.FactionId == FName(TEXT("通用单位")))
+					{
+						Entry.DisplayName = FText::FromString(FamilyLabel);
+					}
 				}
-			}
-			else if (UnitSeg.Contains(TEXT("AntiTankGun"), ESearchCase::IgnoreCase))
-			{
-				Entry.FamilyId = FName(TEXT("反坦克炮"));
 			}
 		}
 		if (Entry.TechnologyName.IsEmpty())

@@ -675,38 +675,54 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 						{ TEXT("AdvancedStrategicBomber"), TEXT("先进战略轰炸机") },
 						{ TEXT("CommonTorpedoBomber"), TEXT("鱼雷轰炸机") },
 						{ TEXT("CommonTransportAircraft"), TEXT("运输机") },
+						{ TEXT("CommonSubmarine"), TEXT("潜艇") },
+						{ TEXT("CommonFrigate"), TEXT("护卫舰") },
+						{ TEXT("CommonDestroyer"), TEXT("驱逐舰") },
+						{ TEXT("CommonCruiser"), TEXT("巡洋舰") },
+						{ TEXT("CommonBattlecruiser"), TEXT("战列巡洋舰") },
+						{ TEXT("CommonBattleship"), TEXT("战列舰") },
+						{ TEXT("CommonAircraftCarrier"), TEXT("航空母舰") },
+						{ TEXT("CommonLandingTransport"), TEXT("登陆运输舰") },
+						{ TEXT("jagdtiger"), TEXT("先进坦克歼击车") },
 					};
 					FString FamilyLabel;
+					bool bMappedFamily = false;
 					if (const FString* Exact = L4ToFamily.Find(L4))
 					{
 						FamilyLabel = *Exact;
+						bMappedFamily = true;
 					}
 					else if (L3.Equals(TEXT("Infantry"), ESearchCase::IgnoreCase))
 					{
 						FamilyLabel = L4.Contains(TEXT("Zhongzheng"), ESearchCase::IgnoreCase) ? TEXT("改进步枪") : TEXT("早期步枪");
+						bMappedFamily = true;
 					}
 					else if (L3.Equals(TEXT("MachineGunner"), ESearchCase::IgnoreCase))
 					{
 						FamilyLabel = TEXT("改进机枪兵");
+						bMappedFamily = true;
 					}
 					else if (L3.Equals(TEXT("AntiTankInfantry"), ESearchCase::IgnoreCase))
 					{
 						FamilyLabel = TEXT("反坦克兵");
+						bMappedFamily = true;
 					}
 					else if (L3.Equals(TEXT("SpecialInfantry"), ESearchCase::IgnoreCase))
 					{
 						FamilyLabel = L4.Contains(TEXT("Mortar"), ESearchCase::IgnoreCase) ? TEXT("迫击炮班") : TEXT("特种步兵");
+						bMappedFamily = true;
 					}
 					else if (L3.Equals(TEXT("AntiTankGun"), ESearchCase::IgnoreCase))
 					{
 						FamilyLabel = TEXT("反坦克炮");
+						bMappedFamily = true;
 					}
 					else
 					{
-						FamilyLabel = L4;
+						FamilyLabel = Entry.DisplayName.IsEmpty() ? L4 : Entry.DisplayName.ToString();
 					}
 					Entry.FamilyId = FName(*FamilyLabel);
-					if (Entry.FactionId == FName(TEXT("通用单位")))
+					if (Entry.FactionId == FName(TEXT("通用单位")) && (bMappedFamily || Entry.DisplayName.IsEmpty()))
 					{
 						Entry.DisplayName = FText::FromString(FamilyLabel);
 					}

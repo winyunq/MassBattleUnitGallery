@@ -247,6 +247,27 @@ void UMassBattleUnitGallerySubsystem::RefreshCatalog(const bool bForce)
 			}
 		}
 
+		// Only canonical 4-level units (/Game/Unit/<L1_Country>/<L2_Building>/<L3_Category>/<L4_Unit>/Unit)
+		// belong in the Gallery. Exclude legacy /Game/Unit/Actor/... duplicates, stress tests, and uncategorized assets.
+		{
+			TArray<FString> PathSegs;
+			Asset.PackagePath.ToString().ParseIntoArray(PathSegs, TEXT("/"), true);
+			const bool bCanonical4Level =
+				PathSegs.Num() == 6
+				&& PathSegs[0].Equals(TEXT("Game"), ESearchCase::IgnoreCase)
+				&& PathSegs[1].Equals(TEXT("Unit"), ESearchCase::IgnoreCase)
+				&& Asset.AssetName.IsEqual(TEXT("Unit"), ENameCase::IgnoreCase)
+				&& (PathSegs[3].Equals(TEXT("Barracks"), ESearchCase::IgnoreCase)
+					|| PathSegs[3].Equals(TEXT("TankFactory"), ESearchCase::IgnoreCase)
+					|| PathSegs[3].Equals(TEXT("VehicleFactory"), ESearchCase::IgnoreCase)
+					|| PathSegs[3].Equals(TEXT("Airfield"), ESearchCase::IgnoreCase)
+					|| PathSegs[3].Equals(TEXT("Shipyard"), ESearchCase::IgnoreCase));
+			if (!bCanonical4Level)
+			{
+				continue;
+			}
+		}
+
 		UMassBattleAgentConfigDataAsset* Unit = Cast<UMassBattleAgentConfigDataAsset>(Asset.GetAsset());
 		if (!Unit)
 		{
